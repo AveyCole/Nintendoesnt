@@ -4,7 +4,7 @@
 
 > *"Does what Nintendont doesn't."*
 
-**Nintendoesn't** adds a modern, responsive, hardware-GX **3D Cover Flow** frontend directly alongside the official upstream Nintendont kernel/loader (`loader/loader.dol`), handing off games seamlessly via an inline MEM2 DOL chainloader using official `NIN_CFG` (`v0x0000000B`) autoboot arguments — so you get 100% of upstream Nintendont's legendary GameCube compatibility without touching a single line of its proven kernel.
+**Nintendoesn't** is a **100% standalone, single-`boot.dol` drop-in replacement** for Nintendont — no separate `/apps/Nintendont/` installation needed! It combines a hardware-GX **60 FPS 3D Cover Flow** frontend with the full Nintendont GameCube kernel embedded directly inside `boot.dol` (loaded straight from RAM in ~3 ms), giving you 100% GameCube compatibility with zero extra files on your SD card.
 
 ---
 
@@ -31,10 +31,9 @@
 ## Quick Installation (Drag & Drop)
 
 1. Download **`Nintendoesnt_SD.zip`** from the [Releases](https://github.com/AveyCole/Nintendoesnt/releases) page.
-2. Extract the `apps/` folder directly onto the root of your Wii SD card so you have:
+2. Extract the `apps/` folder directly onto the root of your Wii SD card (no separate Nintendont install required!):
    ```text
-   sd:/apps/nintendoesnt/boot.dol         (Nintendoesn't 3D Cover Flow frontend)
-   sd:/apps/nintendoesnt/nintendont.dol   (Official FIX94/Nintendont backend)
+   sd:/apps/nintendoesnt/boot.dol   (Complete standalone Nintendoesn't + embedded GameCube kernel)
    sd:/apps/nintendoesnt/meta.xml
    sd:/apps/nintendoesnt/icon.png
    ```

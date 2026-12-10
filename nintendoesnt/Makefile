@@ -14,7 +14,8 @@ LDFLAGS   := -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float -L$(LIBDIR)
 LIBS      := $(BR_LIB) -lwiiuse -lbte -lfat -logc -lm
 
 SRCS      := $(sort $(wildcard source/*.c))
-OBJS      := $(patsubst source/%.c,build/%.o,$(SRCS))
+ASMS      := $(sort $(wildcard source/*.S))
+OBJS      := $(patsubst source/%.c,build/%.o,$(SRCS)) $(patsubst source/%.S,build/%.o,$(ASMS))
 
 .PHONY: all clean
 
@@ -28,6 +29,9 @@ build/stb_image_impl.o: source/stb_image_impl.c | build
 
 build/%.o: source/%.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
+
+build/%.o: source/%.S | build
+	$(CC) -mrvl -mcpu=750 -meabi -c $< -o $@
 
 build/nintendoesnt.elf: $(OBJS)
 	$(CC) $(LDFLAGS) $(OBJS) $(LIBS) -o $@

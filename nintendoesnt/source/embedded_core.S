@@ -1,0 +1,7 @@
+    .section .rodata
+    .balign 32
+    .globl embedded_nintendont_dol
+    .globl embedded_nintendont_dol_end
+embedded_nintendont_dol:
+    .incbin "../loader/loader.dol"
+embedded_nintendont_dol_end:

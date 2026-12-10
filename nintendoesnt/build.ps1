@@ -33,6 +33,17 @@ foreach ($f in $allSrc) {
     $objs += $obj
 }
 
+$asmSrc = Get-ChildItem $srcDir -Filter "*.S" | Sort-Object Name
+foreach ($f in $asmSrc) {
+    $obj = Join-Path $buildDir ($f.BaseName + ".o")
+    Write-Host "[AS] $($f.Name)"
+    Push-Location $rootDir
+    & $gcc -mrvl -mcpu=750 -meabi -c $f.FullName -o $obj
+    Pop-Location
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $objs += $obj
+}
+
 $elfPath = Join-Path $buildDir "nintendoesnt.elf"
 $dolPath = Join-Path $rootDir "boot.dol"
 

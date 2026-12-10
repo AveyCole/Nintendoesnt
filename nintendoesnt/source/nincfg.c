@@ -225,7 +225,10 @@ static void ensure_memcard_ready(const NIN_CFG *cfg, const GameEntry *game) {
         hdr->reserved2 = 0;
         hdr->encoding  = 0;
     }
-    mc_checksum((const u16 *)hdr, 0x1FC, &hdr->chksum1, &hdr->chksum2);
+    u16 hc1 = 0, hc2 = 0;
+    mc_checksum((const u16 *)hdr, 0x1FC, &hc1, &hc2);
+    hdr->chksum1 = hc1;
+    hdr->chksum2 = hc2;
 
     *((u16 *)(base + 0x3FFA)) = 0;
     *((u16 *)(base + 0x5FFA)) = 1;
@@ -303,51 +306,31 @@ static void configure_exit_stub(int exit_target) {
     }
 }
 
+extern const u8 embedded_nintendont_dol[];
+extern const u8 embedded_nintendont_dol_end[];
+
 bool nincfg_launch_nintendont(const NIN_CFG *launch_cfg_in, const GameEntry *game,
                               const char *disc_path_override, int exit_target,
                               bool classic_menu_only, GameLibrary *lib,
                               char *err_out, int err_sz) {
-    static const char *DOL_PATHS[] = {
-        "sd:/apps/nintendoesnt/nintendont.dol",
-        "sd:/apps/nintendont/boot.dol",
-        "usb:/apps/nintendoesnt/nintendont.dol",
-        "usb:/apps/nintendont/boot.dol",
-        "sd:/apps/nintendont_cf/nintendont.dol",
-        "usb:/apps/nintendont_cf/nintendont.dol"
-    };
-
-    const char *found_path = NULL;
-    FILE *fp = NULL;
-    for (int i = 0; i < (int)(sizeof(DOL_PATHS) / sizeof(DOL_PATHS[0])); i++) {
-        fp = fopen(DOL_PATHS[i], "rb");
-        if (fp) {
-            found_path = DOL_PATHS[i];
-            break;
-        }
-    }
-    if (!fp) {
-        snprintf(err_out, err_sz, "nintendont.dol not found in /apps/nintendoesnt/ or /apps/nintendont/");
-        return false;
-    }
-
-    fseek(fp, 0, SEEK_END);
-    long dol_sz = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
+    const u8 *core_src = embedded_nintendont_dol;
+    size_t dol_sz = (size_t)(embedded_nintendont_dol_end - embedded_nintendont_dol);
     if (dol_sz < 0x100 || dol_sz > 4 * 1024 * 1024) {
-        fclose(fp);
-        snprintf(err_out, err_sz, "Invalid nintendont.dol size (%ld)", dol_sz);
+        snprintf(err_out, err_sz, "Embedded core invalid (%u bytes)", (unsigned)dol_sz);
         return false;
     }
 
-    // Load official Nintendont DOL straight into safe MEM2 buffer (0x91800000)
+    /* Copy embedded GameCube kernel/loader straight from RAM into safe MEM2 (0x91800000)
+       in ~3ms — zero external nintendont.dol or /apps/nintendont/ installation needed! */
     u8 *mem2_dol = (u8 *)0x91800000;
-    size_t nr = fread(mem2_dol, 1, (size_t)dol_sz, fp);
-    fclose(fp);
-    if ((long)nr != dol_sz) {
-        snprintf(err_out, err_sz, "Failed reading nintendont.dol");
-        return false;
-    }
+    memcpy(mem2_dol, core_src, dol_sz);
     DCFlushRange(mem2_dol, (u32)dol_sz);
+
+    /* Non-existent .core subdir in argv[0] keeps core's updateMetaXml() from overwriting
+       sd:/apps/nintendoesnt/meta.xml or creating /apps/Nintendont/! */
+    const char *found_path = (game && game->is_usb)
+        ? "usb:/apps/nintendoesnt/.core/boot.dol"
+        : "sd:/apps/nintendoesnt/.core/boot.dol";
 
     // Prepare exact NIN_CFG for autoboot (includes any per-game overrides)
     NIN_CFG launch_cfg = *launch_cfg_in;
