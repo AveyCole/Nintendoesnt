@@ -181,6 +181,7 @@ void prefs_defaults(AppPrefs *pr) {
     pr->ambient_bgm      = true;
     pr->ir_enabled       = true;
     pr->crt_sharp_preset = false;
+    pr->exit_target      = EXIT_HBC;
 }
 
 void prefs_load(AppPrefs *pr) {
@@ -197,6 +198,7 @@ void prefs_load(AppPrefs *pr) {
         if      (strcmp(line, "sfx") == 0)     pr->sfx_enabled = (v != 0);
         else if (strcmp(line, "ambient") == 0) pr->ambient_bgm = (v != 0);
         else if (strcmp(line, "ir") == 0)      pr->ir_enabled  = (v != 0);
+        else if (strcmp(line, "exit_target") == 0 && v >= 0 && v <= 2) pr->exit_target = v;
     }
     fclose(f);
 }
@@ -208,6 +210,7 @@ void prefs_save(const AppPrefs *pr) {
     fprintf(f, "sfx=%d\n", pr->sfx_enabled ? 1 : 0);
     fprintf(f, "ambient=%d\n", pr->ambient_bgm ? 1 : 0);
     fprintf(f, "ir=%d\n", pr->ir_enabled ? 1 : 0);
+    fprintf(f, "exit_target=%d\n", pr->exit_target);
     fclose(f);
 }
 

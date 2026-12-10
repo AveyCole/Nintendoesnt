@@ -241,7 +241,16 @@ static int next_width_val(int cur, bool allow_global, int dir) {
     return VALS[idx];
 }
 
-static void launch_game_now(const NIN_CFG *global_cfg, GameLibrary *lib, int lib_idx,
+static const char *exit_target_label(int t) {
+    switch (t) {
+        case EXIT_PRIILOADER: return "PRIILOADER (AUTO)";
+        case EXIT_NDNT_FWD:   return "NDNT CHANNEL";
+        default:              return "HBC / LAUNCHER";
+    }
+}
+
+static void launch_game_now(const NIN_CFG *global_cfg, const AppPrefs *prefs,
+                            GameLibrary *lib, int lib_idx,
                             const char *disc_override, char *err_msg, int err_sz) {
     const GameEntry *g = &lib->items[lib_idx];
     GameProfile prof;
@@ -253,8 +262,8 @@ static void launch_game_now(const NIN_CFG *global_cfg, GameLibrary *lib, int lib
     profiles_record_launch(lib, lib_idx);
     sound_play(SFX_LAUNCH);
 
-    /* Brief sleek launch splash so the GameCube chord rings out */
-    for (int f = 0; f < 18; f++) {
+    /* Instant 2-frame launch card (fast handoff straight to GameCube game!) */
+    for (int f = 0; f < 2; f++) {
         gfx_begin_frame();
         draw_studio_backdrop();
         gfx_fill_rect(96, 170, 448, 138, RGBA(18, 14, 52, 245));
@@ -264,13 +273,14 @@ static void launch_game_now(const NIN_CFG *global_cfg, GameLibrary *lib, int lib
         char sub[96];
         snprintf(sub, sizeof(sub), "%s%s%s",
                  (disc_override && disc_override[0]) ? "Disc 2  |  " : "",
-                 g->has_profile ? "Per-Game Profile Active" : "Global Nintendont Settings",
+                 g->has_profile ? "Per-Game Profile Active" : "Direct Autoboot",
                  (merged.Config & NIN_CFG_CHEATS) ? " + Cheats" : "");
         gfx_text_center(320, 272, 1.0f, RGBA(165, 220, 255, 255), sub);
         gfx_end_frame();
     }
 
-    nincfg_launch_nintendont(&merged, g, disc_override, false, lib, err_msg, err_sz);
+    nincfg_launch_nintendont(&merged, g, disc_override, prefs ? prefs->exit_target : 0,
+                             false, lib, err_msg, err_sz);
 }
 
 void ui_run(void) {
@@ -407,7 +417,7 @@ void ui_run(void) {
                     /* PLAY */
                     const GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
                     if (g->has_disc2) { disc_sel = 0; screen = SCR_DISC_PICK; sound_play(SFX_SELECT); }
-                    else launch_game_now(&ncfg, lib, s_view_idx[sel_vidx], NULL, err_msg, sizeof(err_msg));
+                    else launch_game_now(&ncfg, &prefs, lib, s_view_idx[sel_vidx], NULL, err_msg, sizeof(err_msg));
                     consumed_a = true;
                 } else if (p == 1 && s_view_cnt > 0) {
                     /* 3D FLIP */
@@ -522,7 +532,7 @@ void ui_run(void) {
                     screen = SCR_DISC_PICK;
                     continue;
                 } else {
-                    launch_game_now(&ncfg, lib, s_view_idx[sel_vidx], NULL, err_msg, sizeof(err_msg));
+                    launch_game_now(&ncfg, &prefs, lib, s_view_idx[sel_vidx], NULL, err_msg, sizeof(err_msg));
                 }
             }
 
@@ -667,7 +677,7 @@ void ui_run(void) {
             }
             if (in.plus) {
                 if (g->has_disc2) { disc_sel = 0; screen = SCR_DISC_PICK; sound_play(SFX_SELECT); }
-                else launch_game_now(&ncfg, lib, s_view_idx[sel_vidx], NULL, err_msg, sizeof(err_msg));
+                else launch_game_now(&ncfg, &prefs, lib, s_view_idx[sel_vidx], NULL, err_msg, sizeof(err_msg));
                 continue;
             }
 
@@ -745,8 +755,8 @@ void ui_run(void) {
             }
 
             if (in.a) {
-                if (disc_sel == 0) launch_game_now(&ncfg, lib, s_view_idx[sel_vidx], NULL, err_msg, sizeof(err_msg));
-                else if (disc_sel == 1) launch_game_now(&ncfg, lib, s_view_idx[sel_vidx], g->nin_path_disc2, err_msg, sizeof(err_msg));
+                if (disc_sel == 0) launch_game_now(&ncfg, &prefs, lib, s_view_idx[sel_vidx], NULL, err_msg, sizeof(err_msg));
+                else if (disc_sel == 1) launch_game_now(&ncfg, &prefs, lib, s_view_idx[sel_vidx], g->nin_path_disc2, err_msg, sizeof(err_msg));
                 screen = SCR_COVERFLOW;
                 continue;
             }
@@ -921,16 +931,16 @@ void ui_run(void) {
         /* 5. GLOBAL NINTENDONT & COVERFLOW SETTINGS                      */
         /* ============================================================== */
         if (screen == SCR_SETTINGS) {
-            const int NUM_ROWS = 13;
+            const int NUM_ROWS = 14;
             if (in.up_down)   { set_row = (set_row + NUM_ROWS - 1) % NUM_ROWS; sound_play(SFX_SLIDE); }
             if (in.down_down) { set_row = (set_row + 1) % NUM_ROWS; sound_play(SFX_SLIDE); }
 
-            f32 px = 52, py = 24, pw = 536, ph = 432;
-            f32 ry0 = py + 42;
+            f32 px = 52, py = 22, pw = 536, ph = 436;
+            f32 ry0 = py + 38;
             bool ir_click = false;
             if (in.ir_valid) {
                 for (int r = 0; r < NUM_ROWS; r++) {
-                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)r * 28.0f, pw - 28, 25)) {
+                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)r * 26.5f, pw - 28, 24)) {
                         set_row = r;
                         if (in.a) ir_click = true;
                     }
@@ -966,12 +976,16 @@ void ui_run(void) {
                         prefs_save(&prefs);
                         break;
                     case 10:
+                        prefs.exit_target = (prefs.exit_target + (dir < 0 ? 2 : 1)) % 3;
+                        prefs_save(&prefs);
+                        break;
+                    case 11:
                         if (in.a || ir_click) {
                             profiles_backup_all_saves(lib->active_dev == DEV_USB, toast_msg, sizeof(toast_msg));
                             toast_frames = 150;
                         }
                         break;
-                    case 11:
+                    case 12:
                         if (in.a || ir_click) {
                             covers_start_download_all(lib);
                             nincfg_save(&ncfg, lib->active_dev == DEV_USB);
@@ -979,9 +993,9 @@ void ui_run(void) {
                             continue;
                         }
                         break;
-                    case 12:
+                    case 13:
                         if (in.a || ir_click) {
-                            nincfg_launch_nintendont(&ncfg, NULL, NULL, true, lib, err_msg, sizeof(err_msg));
+                            nincfg_launch_nintendont(&ncfg, NULL, NULL, 0, true, lib, err_msg, sizeof(err_msg));
                             screen = SCR_COVERFLOW;
                             continue;
                         }
@@ -1003,13 +1017,13 @@ void ui_run(void) {
 
             gfx_fill_rect(px, py, pw, ph, RGBA(12, 10, 36, 245));
             gfx_outline_rect(px, py, pw, ph, 2.0f, RGBA(165, 148, 255, 255));
-            gfx_text_shadow(px + 16, py + 12, 1.35f, RGBA(255, 224, 88, 255), "NINTENDOESN'T GLOBAL SETTINGS");
+            gfx_text_shadow(px + 16, py + 11, 1.3f, RGBA(255, 224, 88, 255), "NINTENDOESN'T GLOBAL SETTINGS");
 
             char ipl_row[48];
             snprintf(ipl_row, sizeof(ipl_row), "GAMECUBE BIOS INTRO (%s)",
                      lib->has_ipl_bios ? "ipl.bin OK" : "No ipl.bin");
 
-            const char *labels[13] = {
+            const char *labels[14] = {
                 "GAME STORAGE DEVICE",
                 "MEMORY CARD EMULATION",
                 "MEMCARD MULTI (SHARED)",
@@ -1020,23 +1034,24 @@ void ui_run(void) {
                 ipl_row,
                 "NATIVE CONTROL (GC PORTS)",
                 "MENU SFX & AMBIENT PAD",
+                "IN-GAME EXIT RETURN TARGET",
                 "BACKUP ALL SAVES -> SD:/saves_backup",
                 "DOWNLOAD MISSING COVERS (GAMETDB)",
                 "OPEN CLASSIC NINTENDONT MENU"
             };
 
             for (int r = 0; r < NUM_ROWS; r++) {
-                f32 ry = ry0 + (f32)r * 28.0f;
+                f32 ry = ry0 + (f32)r * 26.5f;
                 bool sel = (r == set_row);
-                GXColor bg = (r >= 10)
+                GXColor bg = (r >= 11)
                     ? (sel ? RGBA(68, 52, 165, 255) : RGBA(34, 26, 86, 225))
                     : (sel ? RGBA(56, 44, 145, 255) : RGBA(20, 16, 52, 205));
-                gfx_fill_rect(px + 14, ry, pw - 28, 25, bg);
-                gfx_outline_rect(px + 14, ry, pw - 28, 25, sel ? 2.0f : 1.0f,
+                gfx_fill_rect(px + 14, ry, pw - 28, 24, bg);
+                gfx_outline_rect(px + 14, ry, pw - 28, 24, sel ? 2.0f : 1.0f,
                                  sel ? RGBA(255, 224, 88, 255) : RGBA(72, 62, 130, 165));
-                gfx_text_shadow(px + 22, ry + 8, 1.05f, RGBA(242, 245, 255, 255), labels[r]);
+                gfx_text_shadow(px + 22, ry + 7, 1.0f, RGBA(242, 245, 255, 255), labels[r]);
 
-                if (r < 10) {
+                if (r < 11) {
                     const char *val = "OFF";
                     bool is_on = false;
                     if (r == 0)      { val = (lib->active_dev == DEV_USB) ? "USB DRIVE" : "SD CARD"; is_on = true; }
@@ -1049,9 +1064,10 @@ void ui_run(void) {
                     else if (r == 7) { is_on = (ncfg.Config & NIN_CFG_SKIP_IPL) == 0;   val = is_on ? "PLAY INTRO" : "SKIP"; }
                     else if (r == 8) { is_on = (ncfg.Config & NIN_CFG_NATIVE_SI) != 0;  val = is_on ? "ON" : "OFF"; }
                     else if (r == 9) { is_on = prefs.sfx_enabled; val = is_on ? "ON" : "MUTED"; }
+                    else if (r == 10){ is_on = (prefs.exit_target != EXIT_HBC); val = exit_target_label(prefs.exit_target); }
 
-                    f32 vw = gfx_text_width(1.05f, val);
-                    gfx_text_shadow(px + pw - vw - 22, ry + 8, 1.05f,
+                    f32 vw = gfx_text_width(1.0f, val);
+                    gfx_text_shadow(px + pw - vw - 22, ry + 7, 1.0f,
                                     is_on ? RGBA(135, 245, 175, 255) : RGBA(185, 185, 210, 255), val);
                 }
             }

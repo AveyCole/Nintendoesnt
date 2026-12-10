@@ -48,10 +48,10 @@ enum {
     NIN_VID_AUTO       = (0u << 16),
     NIN_VID_FORCE      = (1u << 16),
     NIN_VID_NONE       = (2u << 16),
+    NIN_VID_FORCE_DF   = (4u << 16), /* Exact official fix94/nintendont Force Deflicker OFF! */
     NIN_VID_FORCE_NTSC = (1u << 2),
     NIN_VID_FORCE_PAL60= (1u << 1),
     NIN_VID_PROG       = (1u << 4),
-    NIN_VID_FORCE_DF   = (1u << 8), /* Force Deflicker OFF (razor-sharp 480i/480p!) */
 };
 
 #define NIN_LAN_AUTO ((unsigned int)-1)
@@ -64,7 +64,7 @@ bool nincfg_save(const NIN_CFG *cfg, bool to_usb);
 // Optional disc_path_override lets 2-disc games launch Disc 2 directly.
 // Returns false only if nintendont.dol / boot.dol could not be found on SD/USB.
 bool nincfg_launch_nintendont(const NIN_CFG *launch_cfg_in, const GameEntry *game,
-                              const char *disc_path_override,
+                              const char *disc_path_override, int exit_target,
                               bool classic_menu_only, GameLibrary *lib,
                               char *err_out, int err_sz);
 

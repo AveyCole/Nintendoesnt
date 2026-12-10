@@ -34,12 +34,19 @@ typedef struct {
     int video_scale;   /* -1 = Global, 0 = Auto, 40..120 = width (640..720) */
 } GameProfile;
 
-/* Global frontend preferences stored in sd:/apps/nintendont_cf/prefs.ini */
+typedef enum {
+    EXIT_HBC        = 0, /* Return to Homebrew Channel / Launching Channel */
+    EXIT_PRIILOADER = 1, /* Trigger SysMenu -> Priiloader boots Nintendoesn't! */
+    EXIT_NDNT_FWD   = 2  /* Patch stub to NDNT Forwarder Channel (if installed) */
+} ExitTarget;
+
+/* Global frontend preferences stored in sd:/apps/nintendoesnt/prefs.ini */
 typedef struct {
     bool sfx_enabled;
     bool ambient_bgm;
     bool ir_enabled;
     bool crt_sharp_preset; /* Convenience flag indicator */
+    int  exit_target;      /* ExitTarget */
 } AppPrefs;
 
 void profiles_defaults(GameProfile *p);

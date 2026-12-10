@@ -8,6 +8,8 @@
 #include <ogc/cache.h>
 #include <ogc/irq.h>
 #include <ogc/system.h>
+#include <sys/stat.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,8 +144,167 @@ dol_trampoline_code(const u8 *dol_buf, char *cmdline_buf, int cmdline_len) {
 
 static void dol_trampoline_end(void) {}
 
+/* ---------------------------------------------------------------------------
+ * Silent High-Speed Virtual Memory Card Pre-Creator (matches MemCard.c 100%)
+ * Pre-creates /saves/<ID4>.raw (or ninmem.raw) in fast 256KB bursts with zero
+ * VSync/GRRLIB stalls so Nintendont NEVER shows its blue "Initializing virtual
+ * memory card..." screen even on a game's very first boot!
+ * --------------------------------------------------------------------------- */
+typedef struct __attribute__((packed)) {
+    u8  reserved1[12];
+    u64 formatTime;
+    u32 sramBias;
+    u32 sramLang;
+    u32 reserved2;
+    u16 device_id;
+    u16 size;
+    u16 encoding;
+    u8  reserved3[0x1D6];
+    u16 chksum1;
+    u16 chksum2;
+} GcCardHeader;
+
+static void mc_checksum(const u16 *buf, u32 size, u16 *c1, u16 *c2) {
+    u16 s1 = 0, s2 = 0;
+    for (u32 i = size / 2; i > 0; i--, buf++) {
+        s1 = (u16)(s1 + *buf);
+        s2 = (u16)(s2 + (*buf ^ 0xFFFFu));
+    }
+    if (s1 == 0xFFFFu) s1 = 0;
+    if (s2 == 0xFFFFu) s2 = 0;
+    *c1 = s1;
+    *c2 = s2;
+}
+
+static void ensure_memcard_ready(const NIN_CFG *cfg, const GameEntry *game) {
+    if (!cfg || !game || game->fmt == FMT_DISC) return;
+    if (!(cfg->Config & NIN_CFG_MEMCARDEMU)) return;
+
+    u8 mc_idx = (cfg->MemCardBlocks > 5) ? 2 : cfg->MemCardBlocks;
+    u32 total_size = 1u << (mc_idx + 19);
+    u16 free_blocks = (u16)((1u << (mc_idx + 6)) - 5u);
+
+    const char *root = (cfg->Config & NIN_CFG_USB) ? "usb:" : "sd:";
+    char saves_dir[32], mc_path[64];
+    snprintf(saves_dir, sizeof(saves_dir), "%s/saves", root);
+
+    if (cfg->Config & NIN_CFG_MC_MULTI) {
+        bool is_jpn = (game->region == 0 || game->region == 4);
+        snprintf(mc_path, sizeof(mc_path), "%s/%s.raw", saves_dir, is_jpn ? "ninmemj" : "ninmem");
+    } else {
+        snprintf(mc_path, sizeof(mc_path), "%s/%.4s.raw", saves_dir, game->id);
+    }
+
+    struct stat st;
+    if (stat(mc_path, &st) == 0 && st.st_size >= (off_t)0x80000) {
+        return; /* Already exists -> 0 ms! */
+    }
+
+    mkdir(saves_dir, 0777);
+    FILE *f = fopen(mc_path, "wb");
+    if (!f) return;
+
+    u8 *base = (u8 *)memalign(32, 0x10000);
+    if (!base) { fclose(f); return; }
+
+    memset(base, 0xFF, 0x6000);
+    memset(base + 0x6000, 0x00, 0x4000);
+    memset(base + 0xA000, 0x00, 0x6000);
+
+    GcCardHeader *hdr = (GcCardHeader *)base;
+    memset(hdr->reserved1, 0, sizeof(hdr->reserved1));
+    hdr->formatTime = 0;
+    hdr->sramBias   = 0x17CA2A85u;
+    hdr->sramLang   = cfg->Language;
+    hdr->device_id  = 0;
+    hdr->size       = (u16)(total_size >> 17);
+    if (game->region == 0 || game->region == 4) {
+        hdr->reserved2 = 2;
+        hdr->encoding  = 1;
+    } else {
+        hdr->reserved2 = 0;
+        hdr->encoding  = 0;
+    }
+    mc_checksum((const u16 *)hdr, 0x1FC, &hdr->chksum1, &hdr->chksum2);
+
+    *((u16 *)(base + 0x3FFA)) = 0;
+    *((u16 *)(base + 0x5FFA)) = 1;
+    mc_checksum((const u16 *)(base + 0x2000), 0x1FFC, (u16 *)(base + 0x3FFC), (u16 *)(base + 0x3FFE));
+    mc_checksum((const u16 *)(base + 0x4000), 0x1FFC, (u16 *)(base + 0x5FFC), (u16 *)(base + 0x5FFE));
+
+    *((u16 *)(base + 0x6004)) = 0;
+    *((u16 *)(base + 0x8004)) = 1;
+    *((u16 *)(base + 0x6006)) = free_blocks;
+    *((u16 *)(base + 0x8006)) = free_blocks;
+    *((u16 *)(base + 0x6008)) = 4;
+    *((u16 *)(base + 0x8008)) = 4;
+    mc_checksum((const u16 *)(base + 0x6004), 0x1FFC, (u16 *)(base + 0x6000), (u16 *)(base + 0x6002));
+    mc_checksum((const u16 *)(base + 0x8004), 0x1FFC, (u16 *)(base + 0x8000), (u16 *)(base + 0x8002));
+
+    /* Write formatted first 64KB block */
+    fwrite(base, 1, 0x10000, f);
+
+    /* Fast-fill remaining blocks in 256KB zero-cleared bursts (zero VSync stalls!) */
+    u32 rem = total_size - 0x10000;
+    u8 *zbuf = (u8 *)memalign(32, 0x40000);
+    if (zbuf) {
+        memset(zbuf, 0, 0x40000);
+        while (rem > 0) {
+            u32 chunk = (rem > 0x40000) ? 0x40000 : rem;
+            fwrite(zbuf, 1, chunk, f);
+            rem -= chunk;
+        }
+        free(zbuf);
+    } else {
+        memset(base, 0, 0x10000);
+        while (rem > 0) {
+            u32 chunk = (rem > 0x10000) ? 0x10000 : rem;
+            fwrite(base, 1, chunk, f);
+            rem -= chunk;
+        }
+    }
+
+    fclose(f);
+    free(base);
+}
+
+/* Configure 0x80001800 exit stub (used by Nintendont's R+Z+B+D-Down shortcut) */
+static void configure_exit_stub(int exit_target) {
+    if (exit_target == 1) {
+        /* SYS MENU / PRIILOADER: clear STUBHAXX so Nintendont's resetstub launches
+           System Menu (00000001-00000002), which Priiloader redirects straight back
+           into Nintendoesn't when installed as Priiloader's Return-To file! */
+        memset((void *)0x80001800, 0, 0x1800);
+        DCFlushRange((void *)0x80001800, 0x1800);
+        return;
+    }
+    if (exit_target == 2) {
+        /* FORWARDER CHANNEL (NDNT = 0x000100014E444E54): verify installed on NAND,
+           then patch the reload stub's HBC channel ID (LULZ / OHBC / JODI / HBC0) -> NDNT */
+        u32 views = 0;
+        u64 ndnt_tid = 0x000100014E444E54ULL;
+        if (ES_GetNumTicketViews(ndnt_tid, &views) < 0 || views == 0) {
+            return; /* Channel not installed - safely keep current HBC stub */
+        }
+        u8 *stub = (u8 *)0x80001800;
+        static const u8 HBC_IDS[4][4] = {
+            {'L','U','L','Z'}, {'O','H','B','C'}, {'J','O','D','I'}, {'H','B','C','0'}
+        };
+        for (int off = 0; off <= 0x17FC; off += 4) {
+            for (int k = 0; k < 4; k++) {
+                if (memcmp(stub + off, HBC_IDS[k], 4) == 0) {
+                    stub[off + 0] = 'N'; stub[off + 1] = 'D';
+                    stub[off + 2] = 'N'; stub[off + 3] = 'T';
+                }
+            }
+        }
+        DCFlushRange((void *)0x80001800, 0x1800);
+        ICInvalidateRange((void *)0x80001800, 0x1800);
+    }
+}
+
 bool nincfg_launch_nintendont(const NIN_CFG *launch_cfg_in, const GameEntry *game,
-                              const char *disc_path_override,
+                              const char *disc_path_override, int exit_target,
                               bool classic_menu_only, GameLibrary *lib,
                               char *err_out, int err_sz) {
     static const char *DOL_PATHS[] = {
@@ -205,6 +366,10 @@ bool nincfg_launch_nintendont(const NIN_CFG *launch_cfg_in, const GameEntry *gam
         memcpy(&launch_cfg.GameID, game->id, 4);
 
         launch_cfg.Config |= NIN_CFG_AUTO_BOOT;
+
+        /* Pre-create virtual memory card silently & rapidly so Nintendont skips its blue screen! */
+        ensure_memcard_ready(&launch_cfg, game);
+        configure_exit_stub(exit_target);
     } else {
         nincfg_save(&launch_cfg, (launch_cfg.Config & NIN_CFG_USB) != 0);
         launch_cfg.Config &= ~NIN_CFG_AUTO_BOOT;
