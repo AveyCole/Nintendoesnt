@@ -2,18 +2,19 @@
 <app version="1">
   <name>Nintendoesn't</name>
   <coder>AveyCole (Fork of FIX94/Nintendont)</coder>
-  <version>2.0.0</version>
-  <release_date>20261210000000</release_date>
+  <version>3.0.0</version>
+  <release_date>20261210173000</release_date>
   <short_description>An improved fork of Nintendon't</short_description>
   <long_description>An improved fork of Nintendon't with:
-- 60 FPS 3D Cover Flow shelf with glossy reflections (4:3 CRT friendly)
+- Authentic OG Wii System Menu visual theme (porcelain white, Wii cyan glow, glossy rounded pills)
+- 60 FPS 3D Cover Flow shelf with glossy gallery reflections (4:3 CRT friendly)
 - 360-degree Interactive 3D Case Inspect (Full Back/Spine/Front art + sliding spinning Mini-Disc)
-- Wiimote IR Motion Pointer + Accelerometer Case Spin + A-Z Quick-Jump Bar
-- Per-Game Settings Profiles (Video Mode, CRT Sharp Deflicker OFF, Width, GC BIOS Intro, Native Control, MemCard, Cheats)
-- Automatic Multi-Disc Grouping with Disc 1 / Disc 2 Picker
-- Favorites, Recently Played, 2-Disc, &amp; Save Filters
-- Memory Card Save Badges, Instant Silent MemCard Pre-Creation, &amp; 1-Button SD Backups
-- Built-in GameTDB Wi-Fi Cover Downloader &amp; 48 kHz GameCube Menu Audio
+- Built-in Nintendoesn't Online &amp; BBA Multiplayer Hub with Live Room Browser &amp; 4-Letter Room Codes
+- Bridgeless Wii-to-Wii Internet LAN Relay in ARM kernel (Mario Kart: Double Dash!!, Kirby Air Ride, 1080 Avalanche)
+- 1-Click BBA Helper Cheats (1080 Avalanche stability + PSO US-QWERTY keyboard) &amp; Network Profile selector
+- Optional Wii Home Menu Forwarder Channel (NDNT WAD, IOS58 + AHBPROT) &amp; In-Game Exit Return
+- Wiimote IR Motion Pointer + Accelerometer Case Spin + On-Screen Wii Keyboard + A-Z Quick-Jump Bar
+- Per-Game Settings Profiles, Auto Multi-Disc Grouping, Silent MemCard Pre-Creation, &amp; GameTDB Cover Downloader
 - 100% Standalone Single-DOL Replacement (no separate Nintendont install required)</long_description>
   <no_ios_reload/>
   <ahb_access/>

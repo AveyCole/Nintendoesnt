@@ -24,6 +24,102 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sock.h"
 #include "string.h"
 #include "EXI.h"
+#include "ff_utf8.h"
+
+/* =========================================================================
+ * Nintendoesn't Bridgeless BBA UDP Room Relay Extension
+ * Activated ONLY when /apps/nintendoesnt/relay.bin is present & enabled.
+ * When absent/disabled, 100% stock FIX94 BBA behavior runs untouched!
+ * ========================================================================= */
+#define NDNT_RELAY_MAGIC 0x4E44524Cu /* "NDRL" */
+#define NDNT_PKT_MAGIC   0x4E444E54u /* "NDNT" */
+#define NDNT_UDP_HDR_SZ  20
+#define NDNT_POOL_SZ     8
+#define NDNT_BUF_SZ      1504
+
+typedef struct __attribute__((packed)) {
+	u32  magic;
+	u32  enabled;
+	u32  relay_ip;
+	u16  relay_port;
+	u16  flags;
+	u32  virtual_ip;
+	char room[4];
+	u32  game_id;
+	u32  reserved;
+} ndnt_relay_cfg_t;
+
+typedef struct {
+	int sock;
+	u16 port;
+} ndnt_bound_t;
+
+static ndnt_relay_cfg_t s_relayCfg;
+static int  s_relayActive = 0;
+static u8  *s_relayTxBuf[NDNT_POOL_SZ];
+static u8  *s_relayRxBuf[NDNT_POOL_SZ];
+static u8   s_txPoolUsed[NDNT_POOL_SZ];
+static u8   s_rxPoolUsed[NDNT_POOL_SZ];
+static s8   s_fdTxIdx[64];
+static s8   s_fdRxIdx[64];
+static u32  s_fdTxOrigLen[64];
+static u8  *s_fdRxDst[64];
+static u32  s_fdRxMaxLen[64];
+static ndnt_bound_t s_boundTable[16];
+static u8  *s_helloBuf = NULL;
+static void *s_helloParams = NULL;
+static ioctlv *s_helloVec = NULL;
+
+static void ndnt_record_bind(int sock, u16 port)
+{
+	int k;
+	for(k = 0; k < 16; k++)
+	{
+		if(s_boundTable[k].sock == sock) { s_boundTable[k].port = port; return; }
+	}
+	for(k = 0; k < 16; k++)
+	{
+		if(s_boundTable[k].sock < 0) { s_boundTable[k].sock = sock; s_boundTable[k].port = port; return; }
+	}
+}
+
+static void ndnt_forget_sock(int sock)
+{
+	int k;
+	for(k = 0; k < 16; k++)
+	{
+		if(s_boundTable[k].sock == sock) { s_boundTable[k].sock = -1; s_boundTable[k].port = 0; }
+	}
+}
+
+static u16 ndnt_lookup_port(int sock)
+{
+	int k;
+	for(k = 0; k < 16; k++)
+	{
+		if(s_boundTable[k].sock == sock) return s_boundTable[k].port;
+	}
+	return 0;
+}
+
+static int ndnt_alloc_pool(u8 *used)
+{
+	int k;
+	for(k = 0; k < NDNT_POOL_SZ; k++)
+	{
+		if(!used[k]) { used[k] = 1; return k; }
+	}
+	return -1;
+}
+
+static void ndnt_write_hdr(u8 *buf, u32 dst_vip, u16 src_port, u16 dst_port)
+{
+	write32((u32)(buf + 0), NDNT_PKT_MAGIC);
+	memcpy(buf + 4, s_relayCfg.room, 4);
+	write32((u32)(buf + 8), s_relayCfg.virtual_ip);
+	write32((u32)(buf + 12), dst_vip);
+	write32((u32)(buf + 16), (((u32)src_port) << 16) | (u32)dst_port);
+}
 
 #ifndef DEBUG_SOCK
 #define dbgprintf(...)
@@ -60,6 +156,57 @@ static u8 *soqueueheap = NULL;
 static u32 *so_stack;
 static int sockFd, nwcFd;
 static int ourCurrentIP;
+
+struct bind_params {
+	u32 socket;
+	u32 has_name;
+	u8 name[28];
+};
+
+struct sendto_params {
+	u32 socket;
+	u32 flags;
+	u32 has_destaddr;
+	u8 destaddr[28];
+};
+
+struct oldpoll_params {
+	s32 socket;
+	s16 flagsIn;
+	s16 flagsOut;
+};
+
+struct newpoll_params {
+	s32 socket;
+	s32 flagsIn;
+	s32 flagsOut;
+};
+
+static void ndnt_send_hello(int sock, u16 bound_port)
+{
+	struct sendto_params *sp;
+	if(!s_relayActive || !s_helloBuf || !s_helloParams || !s_helloVec || bound_port == 0)
+		return;
+	sp = (struct sendto_params*)s_helloParams;
+	ndnt_write_hdr(s_helloBuf, 0, bound_port, 0);
+	sync_after_write(s_helloBuf, 32);
+
+	memset(sp, 0, sizeof(struct sendto_params));
+	sp->socket = (u32)sock;
+	sp->flags = 0;
+	sp->has_destaddr = 1;
+	write32((u32)(sp->destaddr + 0), 0x08020000u | (u32)s_relayCfg.relay_port);
+	write32((u32)(sp->destaddr + 4), s_relayCfg.relay_ip);
+	sync_after_write(sp, sizeof(struct sendto_params));
+
+	s_helloVec[0].data = s_helloBuf;
+	s_helloVec[0].len  = NDNT_UDP_HDR_SZ;
+	s_helloVec[1].data = sp;
+	s_helloVec[1].len  = sizeof(struct sendto_params);
+	sync_after_write(s_helloVec, sizeof(ioctlv) * 2);
+
+	IOS_Ioctlv(sockFd, so_sendto, 2, 0, s_helloVec);
+}
 
 static u32 SOCKAlarm()
 {
@@ -102,7 +249,57 @@ static u32 SOCKAlarm()
 				break;
 			case so_recvfrom:
 				sock_entry_arm[i].retval = res;
-				if(res >= 0)
+				if(s_relayActive && s_fdRxIdx[i] >= 0)
+				{
+					u8 *rb = s_relayRxBuf[(int)s_fdRxIdx[i]];
+					u8 *dst = s_fdRxDst[i];
+					u32 maxl = s_fdRxMaxLen[i];
+					if(res >= NDNT_UDP_HDR_SZ && read32((u32)rb) == NDNT_PKT_MAGIC)
+					{
+						u32 src_vip = read32((u32)(rb + 8));
+						u32 dst_vip = read32((u32)(rb + 12));
+						u16 src_port = (u16)(read32((u32)(rb + 16)) >> 16);
+						if(src_vip == s_relayCfg.virtual_ip || dst_vip == 0)
+						{
+							sock_entry_arm[i].retval = 0;
+						}
+						else
+						{
+							u32 plen = (u32)(res - NDNT_UDP_HDR_SZ);
+							if(plen > maxl) plen = maxl;
+							if(plen > 0)
+							{
+								memcpy(dst, rb + NDNT_UDP_HDR_SZ, plen);
+								sync_after_write(dst, plen);
+							}
+							if((sock_entry_arm[i].cmd4>>24) == 8)
+							{
+								sock_entry_arm[i].cmd4 = 0x08020000u | (u32)src_port;
+								sock_entry_arm[i].cmd5 = src_vip;
+							}
+							sock_entry_arm[i].retval = (int)plen;
+						}
+					}
+					else if(res >= 0)
+					{
+						u32 clen = (u32)res;
+						if(clen > maxl) clen = maxl;
+						if(clen > 0)
+						{
+							memcpy(dst, rb, clen);
+							sync_after_write(dst, clen);
+						}
+						if((sock_entry_arm[i].cmd4>>24) == 8)
+						{
+							memcpy((void*)&sock_entry_arm[i].cmd4, SOVecResB[i], 8);
+							if(sock_entry_arm[i].cmd5 == ourCurrentIP)
+								sock_entry_arm[i].retval = 0;
+						}
+					}
+					s_rxPoolUsed[(int)s_fdRxIdx[i]] = 0;
+					s_fdRxIdx[i] = -1;
+				}
+				else if(res >= 0)
 				{
 					sync_after_write(SOVec[i][1].data, SOVec[i][1].len);
 					//copy back result
@@ -126,11 +323,25 @@ static u32 SOCKAlarm()
 				sock_entry_arm[i].retval = res;
 				if(res >= 0)
 				{
+					if(s_relayActive)
+					{
+						u32 iopt = read32((u32)SOVecResA[i] + 4);
+						if(iopt == 0x4003 && SOVec[i][1].len >= 4)
+						{
+							write32((u32)SOVec[i][1].data, s_relayCfg.virtual_ip);
+							ourCurrentIP = s_relayCfg.virtual_ip;
+						}
+						else if(iopt == 0x4004 && SOVec[i][1].len >= 4)
+						{
+							write32((u32)SOVec[i][1].data, 0xFFFFFF00u);
+						}
+						else if(iopt == 0x4005 && SOVec[i][1].len >= 4)
+						{
+							write32((u32)SOVec[i][1].data, 0x0A0D2501u);
+						}
+					}
 					sync_after_write(SOVec[i][1].data, SOVec[i][1].len);
-					//dbgprintf("[%i] GetInterfaceOpt %i opt %08x len %i res %08x%08x\r\n",i,res, 
-					//	read32((u32)SOVecResA[i]+4), read32((u32)SOVecResC[i]), read32((u32)SOVec[i][1].data), read32((u32)SOVec[i][1].data+4));
-					//FOR OUR BROADCAST HACK: Get comparison IP
-					if(read32((u32)SOVecResA[i]+4) == 0x4003 && read32((u32)SOVec[i][1].data) != 0)
+					if(!s_relayActive && read32((u32)SOVecResA[i]+4) == 0x4003 && read32((u32)SOVec[i][1].data) != 0)
 						ourCurrentIP = read32((u32)SOVec[i][1].data);
 				}
 				break;
@@ -140,16 +351,34 @@ static u32 SOCKAlarm()
 			case nwc_cleanup:
 				sock_entry_arm[i].retval = SOOutParams[i][0];
 				//FOR OUR BROADCAST HACK: Reset comparison IP
-				ourCurrentIP = 0;
+				ourCurrentIP = s_relayActive ? s_relayCfg.virtual_ip : 0;
+				break;
+			case so_bind:
+				sock_entry_arm[i].retval = res;
+				if(s_relayActive && res >= 0 && (s_relayCfg.flags & 1))
+				{
+					u16 bport = (u16)(read32((u32)(bindParams[i]->name)) & 0xFFFF);
+					ndnt_send_hello((int)bindParams[i]->socket, bport);
+				}
+				break;
+			case so_sendto:
+				if(s_relayActive && s_fdTxIdx[i] >= 0)
+				{
+					s_txPoolUsed[(int)s_fdTxIdx[i]] = 0;
+					s_fdTxIdx[i] = -1;
+					sock_entry_arm[i].retval = (res >= NDNT_UDP_HDR_SZ) ? (int)s_fdTxOrigLen[i] : res;
+				}
+				else
+				{
+					sock_entry_arm[i].retval = res;
+				}
 				break;
 			//all the other SO commands
-			case so_bind:
 			case so_close:
 			case so_connect:
 			case so_fcntl:
 			case so_setsockopt:
 			case so_listen:
-			case so_sendto:
 			case so_shutdown:
 			case so_socket:
 			case so_gethostbyname:
@@ -182,37 +411,15 @@ static u32 SOCKAlarm()
 	return 0;
 }
 
-struct bind_params {
-	u32 socket;
-	u32 has_name;
-	u8 name[28];
-};
-
-struct sendto_params {
-	u32 socket;
-	u32 flags;
-	u32 has_destaddr;
-	u8 destaddr[28];
-};
-
-struct oldpoll_params {
-	s32 socket;
-	s16 flagsIn;
-	s16 flagsOut;
-};
-
-struct newpoll_params {
-	s32 socket;
-	s32 flagsIn;
-	s32 flagsOut;
-};
-
 void SOCKInit()
 {
+	FIL rf;
+	u32 rread = 0;
+	int i;
+
 	//give us 128KB, should be plenty
 	soHeap = heap_create((void*)0x13040000, 0x20000);
 	//dbgprintf("%08x\n", soHeap);
-	int i;
 	for(i = 0; i < SO_TOTAL_FDS; i++)
 	{
 		bindParams[i] = (struct bind_params*)heap_alloc_aligned(soHeap, sizeof(struct bind_params), 32);
@@ -225,6 +432,36 @@ void SOCKInit()
 		SOVec[i] = (ioctlv*)heap_alloc_aligned(soHeap, sizeof(ioctlv)*3, 32);
 		sockmsg[i] = (struct ipcmessage*)heap_alloc_aligned(soHeap, sizeof(struct ipcmessage), 32);
 		memset(sockmsg[i], 0, sizeof(struct ipcmessage));
+		s_fdTxIdx[i] = -1;
+		s_fdRxIdx[i] = -1;
+	}
+
+	s_relayActive = 0;
+	memset(&s_relayCfg, 0, sizeof(s_relayCfg));
+	memset(s_txPoolUsed, 0, sizeof(s_txPoolUsed));
+	memset(s_rxPoolUsed, 0, sizeof(s_rxPoolUsed));
+	for(i = 0; i < 16; i++) { s_boundTable[i].sock = -1; s_boundTable[i].port = 0; }
+
+	if(f_open_char(&rf, "/apps/nintendoesnt/relay.bin", FA_OPEN_EXISTING | FA_READ) == FR_OK)
+	{
+		f_read(&rf, &s_relayCfg, sizeof(s_relayCfg), &rread);
+		f_close(&rf);
+		if(rread == sizeof(s_relayCfg) &&
+		   s_relayCfg.magic == NDNT_RELAY_MAGIC &&
+		   s_relayCfg.enabled == 1 &&
+		   s_relayCfg.relay_ip != 0 &&
+		   s_relayCfg.relay_port != 0)
+		{
+			s_relayActive = 1;
+			for(i = 0; i < NDNT_POOL_SZ; i++)
+			{
+				s_relayTxBuf[i] = (u8*)heap_alloc_aligned(soHeap, NDNT_BUF_SZ, 32);
+				s_relayRxBuf[i] = (u8*)heap_alloc_aligned(soHeap, NDNT_BUF_SZ, 32);
+			}
+			s_helloBuf = (u8*)heap_alloc_aligned(soHeap, 32, 32);
+			s_helloParams = heap_alloc_aligned(soHeap, sizeof(struct sendto_params), 32);
+			s_helloVec = (ioctlv*)heap_alloc_aligned(soHeap, sizeof(ioctlv) * 2, 32);
+		}
 	}
 
 	soqueueheap = (u8*)heap_alloc_aligned(soHeap, 0x200, 32);
@@ -248,7 +485,7 @@ void SOCKInit()
 	memset((void*)ioctl_arm, 0, 0x40);
 	sync_after_write((void*)ioctl_arm, 0x40);
 
-	ourCurrentIP = 0;
+	ourCurrentIP = s_relayActive ? s_relayCfg.virtual_ip : 0;
 	//mdelay(100);
 	//dbgprintf("SOInit %08x\n", &soIf[1]);
 }
@@ -307,10 +544,14 @@ void SOCKUpdateRegisters()
 				bindParams[i]->socket = sock_entry_arm[i].cmd0;
 				bindParams[i]->has_name = 1;
 				memcpy(bindParams[i]->name, (void*)&sock_entry_arm[i].cmd1, 8);
+				if(s_relayActive)
+					ndnt_record_bind((int)sock_entry_arm[i].cmd0, (u16)(sock_entry_arm[i].cmd1 & 0xFFFF));
 				dbgprintf("[%i] SOBind %i %08x%08x\r\n", i,sock_entry_arm[i].cmd0,sock_entry_arm[i].cmd1,sock_entry_arm[i].cmd2);
 				IOS_IoctlAsync(sockFd, ioctl, bindParams[i], sizeof(struct bind_params), NULL, 0, sockqueue, sockmsg[i]);
 				break;
 			case so_close:
+				if(s_relayActive)
+					ndnt_forget_sock((int)sock_entry_arm[i].cmd0);
 				SOParams[i][0] = sock_entry_arm[i].cmd0;
 				dbgprintf("[%i] SOClose %i\r\n", i,sock_entry_arm[i].cmd0);
 				IOS_IoctlAsync(sockFd, ioctl, SOParams[i], 4, NULL, 0, sockqueue, sockmsg[i]);
@@ -377,8 +618,29 @@ void SOCKUpdateRegisters()
 				*(vu32*)(SOVecResA[i]+4) = sock_entry_arm[i].cmd3;
 				SOVec[i][0].data = SOVecResA[i];
 				SOVec[i][0].len = 8;
-				SOVec[i][1].data = (void*)(sock_entry_arm[i].cmd1&(~(1<<31)));
-				SOVec[i][1].len = sock_entry_arm[i].cmd2;
+				s_fdRxIdx[i] = -1;
+				if(s_relayActive && (sock_entry_arm[i].cmd4>>24) == 8 && sock_entry_arm[i].cmd2 <= (NDNT_BUF_SZ - NDNT_UDP_HDR_SZ))
+				{
+					int ridx = ndnt_alloc_pool(s_rxPoolUsed);
+					if(ridx >= 0)
+					{
+						s_fdRxIdx[i] = (s8)ridx;
+						s_fdRxDst[i] = (u8*)(sock_entry_arm[i].cmd1&(~(1<<31)));
+						s_fdRxMaxLen[i] = sock_entry_arm[i].cmd2;
+						SOVec[i][1].data = s_relayRxBuf[ridx];
+						SOVec[i][1].len = sock_entry_arm[i].cmd2 + NDNT_UDP_HDR_SZ;
+					}
+					else
+					{
+						SOVec[i][1].data = (void*)(sock_entry_arm[i].cmd1&(~(1<<31)));
+						SOVec[i][1].len = sock_entry_arm[i].cmd2;
+					}
+				}
+				else
+				{
+					SOVec[i][1].data = (void*)(sock_entry_arm[i].cmd1&(~(1<<31)));
+					SOVec[i][1].len = sock_entry_arm[i].cmd2;
+				}
 				if((sock_entry_arm[i].cmd4>>24) == 8)
 				{
 					memcpy(SOVecResB[i], (void*)&sock_entry_arm[i].cmd4, 8);
@@ -399,19 +661,59 @@ void SOCKUpdateRegisters()
 				sync_before_read(SOVec[i][0].data, SOVec[i][0].len);
 				sendParams[i]->socket = sock_entry_arm[i].cmd0;
 				sendParams[i]->flags = sock_entry_arm[i].cmd3;
+				s_fdTxIdx[i] = -1;
 				if((sock_entry_arm[i].cmd4>>24) == 8)
 				{
-					//FOR OUR BROADCAST HACK: Redirect sends from Multicast IP to Broadcast IP
-					if((sock_entry_arm[i].cmd4&0xFFFF) == 1900 && sock_entry_arm[i].cmd5 == 0xEFFFFFFA)
+					u16 dst_port = (u16)(sock_entry_arm[i].cmd4 & 0xFFFF);
+					u32 dst_ip   = sock_entry_arm[i].cmd5;
+					int tunnel_it = 0;
+					if(s_relayActive && sock_entry_arm[i].cmd2 <= (NDNT_BUF_SZ - NDNT_UDP_HDR_SZ))
 					{
-						//dbgprintf("[%i] Broadcast Hack: Redirecting Send to Broadcast IP\n", i);
-						sock_entry_arm[i].cmd5 = 0xFFFFFFFF;
+						if(dst_port == 1900 || dst_ip == 0xFFFFFFFFu || dst_ip == 0xEFFFFFFAu ||
+						   (dst_ip & 0xFFFFFF00u) == 0x0A0D2500u)
+						{
+							tunnel_it = 1;
+						}
 					}
-					sendParams[i]->has_destaddr = 1;
+					if(tunnel_it)
+					{
+						int tidx = ndnt_alloc_pool(s_txPoolUsed);
+						if(tidx >= 0)
+						{
+							u32 real_dst = (dst_ip == 0xEFFFFFFAu || dst_ip == 0x0A0D25FFu) ? 0xFFFFFFFFu : dst_ip;
+							u16 src_port = ndnt_lookup_port((int)sock_entry_arm[i].cmd0);
+							ndnt_write_hdr(s_relayTxBuf[tidx], real_dst, src_port, dst_port);
+							memcpy(s_relayTxBuf[tidx] + NDNT_UDP_HDR_SZ, SOVec[i][0].data, SOVec[i][0].len);
+							sync_after_write(s_relayTxBuf[tidx], SOVec[i][0].len + NDNT_UDP_HDR_SZ);
+							s_fdTxIdx[i] = (s8)tidx;
+							s_fdTxOrigLen[i] = SOVec[i][0].len;
+							SOVec[i][0].data = s_relayTxBuf[tidx];
+							SOVec[i][0].len  = SOVec[i][0].len + NDNT_UDP_HDR_SZ;
+							write32((u32)(sendParams[i]->destaddr + 0), 0x08020000u | (u32)s_relayCfg.relay_port);
+							write32((u32)(sendParams[i]->destaddr + 4), s_relayCfg.relay_ip);
+							sendParams[i]->has_destaddr = 1;
+						}
+						else
+						{
+							tunnel_it = 0;
+						}
+					}
+					if(!tunnel_it)
+					{
+						//FOR OUR BROADCAST HACK: Redirect sends from Multicast IP to Broadcast IP
+						if((sock_entry_arm[i].cmd4&0xFFFF) == 1900 && sock_entry_arm[i].cmd5 == 0xEFFFFFFA)
+						{
+							sock_entry_arm[i].cmd5 = 0xFFFFFFFF;
+						}
+						sendParams[i]->has_destaddr = 1;
+						memcpy(sendParams[i]->destaddr, (void*)&sock_entry_arm[i].cmd4, 8);
+					}
 				}
 				else //size not 8, so no dest address given
+				{
 					sendParams[i]->has_destaddr = 0;
-				memcpy(sendParams[i]->destaddr, (void*)&sock_entry_arm[i].cmd4, 8);
+					memcpy(sendParams[i]->destaddr, (void*)&sock_entry_arm[i].cmd4, 8);
+				}
 				SOVec[i][1].data = sendParams[i];
 				SOVec[i][1].len = sizeof(struct sendto_params);
 				dbgprintf("[%i] SOSendTo %i %i %i %08x%08x\r\n", i, sendParams[i]->socket, SOVec[i][0].len, sendParams[i]->has_destaddr,

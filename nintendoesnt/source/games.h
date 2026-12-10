@@ -37,6 +37,7 @@ typedef struct {
     bool has_cheat;          // True if /codes/<ID6>.gct exists
     bool has_profile;        // True if per-game override profile exists
     bool is_favorite;        // User-starred favorite
+    u8   bba_mode;           // 0=None, 1=BBA LAN (MKDD/Kirby/1080), 2=BBA Online (PSO/Homeland)
     u32  play_count;         // Number of launches from CoverFlow
     u32  last_played_seq;    // Monotonic sequence for "Recently Played" sort
 } GameEntry;

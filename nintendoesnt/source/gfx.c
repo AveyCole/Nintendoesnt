@@ -120,7 +120,7 @@ void gfx_init(void) {
     memset(s_gp_fifo, 0, DEFAULT_FIFO_SIZE);
     GX_Init(s_gp_fifo, DEFAULT_FIFO_SIZE);
 
-    GXColor bg = {10, 8, 26, 255};
+    GXColor bg = {240, 244, 249, 255};
     GX_SetCopyClear(bg, GX_MAX_Z24);
 
     GX_SetViewport(0, 0, s_rmode->fbWidth, s_rmode->efbHeight, 0, 1);
@@ -320,18 +320,26 @@ void gfx_draw_3d_case(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 scale,
     Vec3 bbr = xform_point( hw, -hh, -hd, cy, sy, cx, sx, x, y, z);
     Vec3 bbl = xform_point(-hw, -hh, -hd, cy, sy, cx, sx, x, y, z);
 
-    /* 1. Glossy Studio Floor Reflection FIRST (drawn underneath the box) */
+    /* 1. Glossy Wii Gallery Floor Reflection + soft grounded contact shadow */
     if (reflection && front_tex) {
         f32 floor_y = -hh - 0.04f;
-        f32 ref_h   = hh * 0.85f;
+        f32 ref_h   = hh * 0.72f;
         Vec3 rtl = xform_point(-hw, floor_y,         hd, cy, sy, cx, sx, x, y, z);
         Vec3 rtr = xform_point( hw, floor_y,         hd, cy, sy, cx, sx, x, y, z);
         Vec3 rbr = xform_point( hw, floor_y - ref_h, hd, cy, sy, cx, sx, x, y, z);
         Vec3 rbl = xform_point(-hw, floor_y - ref_h, hd, cy, sy, cx, sx, x, y, z);
 
-        u8 top_a = (u8)((brightness * 90) / 255);
+        /* Soft contact shadow bar right under the case on the light Wii floor */
+        Vec3 stl = xform_point(-hw * 1.04f, -hh - 0.01f, hd, cy, sy, cx, sx, x, y, z);
+        Vec3 str = xform_point( hw * 1.04f, -hh - 0.01f, hd, cy, sy, cx, sx, x, y, z);
+        Vec3 sbr = xform_point( hw * 1.04f, -hh - 0.13f, hd, cy, sy, cx, sx, x, y, z);
+        Vec3 sbl = xform_point(-hw * 1.04f, -hh - 0.13f, hd, cy, sy, cx, sx, x, y, z);
+        u8 sh_a = (u8)((brightness * 75) / 255);
+        draw_3d_solid_quad(stl, str, sbr, sbl, RGBA(52, 74, 98, sh_a), RGBA(52, 74, 98, 0), false);
+
+        u8 top_a = (u8)((brightness * 68) / 255);
         draw_3d_tex_quad(front_tex, rtl, rtr, rbr, rbl,
-                         0.0f, 1.0f, 1.0f, 0.45f,
+                         0.0f, 1.0f, 1.0f, 0.50f,
                          RGBA(brightness, brightness, brightness, top_a),
                          RGBA(brightness, brightness, brightness, 0),
                          true, false, 6);
@@ -464,6 +472,214 @@ void gfx_outline_rect(f32 x, f32 y, f32 w, f32 h, f32 t, GXColor c) {
     gfx_fill_rect(x + w - t, y,         t, h, c);
 }
 
+/* =========================================================================
+ * Authentic OG Wii System Menu Visual Primitives
+ * Clean porcelain-white & cool silver gradients, horizontal Wii scanlines,
+ * smooth rounded pill geometry, specular gloss, and glowing Wii Cyan (#00A8E8)
+ * ========================================================================= */
+void gfx_wii_backdrop(void) {
+    /* Luminous Wii Menu porcelain-white upper backdrop */
+    gfx_grad_rect(0, 0, SCREEN_W, 296, RGBA(248, 250, 253, 255), RGBA(228, 234, 242, 255));
+
+    /* Iconic OG Wii subtle horizontal pinstripe scanlines */
+    setup_solid_state();
+    GX_Begin(GX_QUADS, GX_VTXFMT0, (u16)((296 / 4) * 4));
+    for (int y = 0; y < 296; y += 4) {
+        f32 fy = (f32)y;
+        GX_Position3f32(0.0f,     fy,        0.0f); GX_Color4u8(194, 206, 220, 62);
+        GX_Position3f32(SCREEN_W, fy,        0.0f); GX_Color4u8(194, 206, 220, 62);
+        GX_Position3f32(SCREEN_W, fy + 1.0f, 0.0f); GX_Color4u8(194, 206, 220, 62);
+        GX_Position3f32(0.0f,     fy + 1.0f, 0.0f); GX_Color4u8(194, 206, 220, 62);
+    }
+    GX_End();
+
+    /* Subtle luminous Wii Cyan horizon sheen right behind the 3D covers */
+    gfx_grad_rect(0, 288, SCREEN_W, 10, RGBA(185, 234, 252, 165), RGBA(220, 230, 242, 255));
+    gfx_fill_rect(0, 296, SCREEN_W, 2, RGBA(0, 168, 232, 95));
+
+    /* Reflective pearl-silver gallery floor */
+    gfx_grad_rect(0, 298, SCREEN_W, SCREEN_H - 298, RGBA(224, 232, 242, 255), RGBA(196, 207, 220, 255));
+}
+
+static GXColor lerp_color(GXColor a, GXColor b, f32 t) {
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    return RGBA((u8)(a.r + (b.r - a.r) * t),
+                (u8)(a.g + (b.g - a.g) * t),
+                (u8)(a.b + (b.b - a.b) * t),
+                (u8)(a.a + (b.a - a.a) * t));
+}
+
+void gfx_wii_rounded_rect(f32 x, f32 y, f32 w, f32 h, f32 r, GXColor top, GXColor bottom) {
+    if (w <= 0 || h <= 0) return;
+    if (r > w * 0.5f) r = w * 0.5f;
+    if (r > h * 0.5f) r = h * 0.5f;
+    if (r < 1.5f) {
+        gfx_grad_rect(x, y, w, h, top, bottom);
+        return;
+    }
+
+    /* Smooth 5-step rounded rectangle via horizontal strips */
+    const int SEG = 5;
+    f32 cx = x + w * 0.5f;
+    f32 cy = y + h * 0.5f;
+    GXColor mid = lerp_color(top, bottom, 0.5f);
+
+    /* Build perimeter polygon (4 corners * (SEG+1) points) */
+    f32 px[28], py[28];
+    int n = 0;
+    const f32 PI_HALF = 1.5707963f;
+
+    /* Top-right corner (-90 to 0 deg) */
+    for (int i = 0; i <= SEG; i++) {
+        f32 a = -PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
+        px[n] = (x + w - r) + cosf(a) * r;
+        py[n] = (y + r)     + sinf(a) * r;
+        n++;
+    }
+    /* Bottom-right corner (0 to 90 deg) */
+    for (int i = 0; i <= SEG; i++) {
+        f32 a = PI_HALF * ((f32)i / (f32)SEG);
+        px[n] = (x + w - r) + cosf(a) * r;
+        py[n] = (y + h - r) + sinf(a) * r;
+        n++;
+    }
+    /* Bottom-left corner (90 to 180 deg) */
+    for (int i = 0; i <= SEG; i++) {
+        f32 a = PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
+        px[n] = (x + r)     + cosf(a) * r;
+        py[n] = (y + h - r) + sinf(a) * r;
+        n++;
+    }
+    /* Top-left corner (180 to 270 deg) */
+    for (int i = 0; i <= SEG; i++) {
+        f32 a = 2.0f * PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
+        px[n] = (x + r)     + cosf(a) * r;
+        py[n] = (y + r)     + sinf(a) * r;
+        n++;
+    }
+
+    setup_solid_state();
+    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, (u16)(n + 2));
+        GX_Position3f32(cx, cy, 0.0f);
+        GX_Color4u8(mid.r, mid.g, mid.b, mid.a);
+        for (int i = 0; i <= n; i++) {
+            int k = (i == n) ? 0 : i;
+            f32 t = (py[k] - y) / h;
+            GXColor c = lerp_color(top, bottom, t);
+            GX_Position3f32(px[k], py[k], 0.0f);
+            GX_Color4u8(c.r, c.g, c.b, c.a);
+        }
+    GX_End();
+}
+
+void gfx_wii_rounded_outline(f32 x, f32 y, f32 w, f32 h, f32 r, f32 t, GXColor c) {
+    if (w <= 0 || h <= 0) return;
+    if (r > w * 0.5f) r = w * 0.5f;
+    if (r > h * 0.5f) r = h * 0.5f;
+    if (r < 1.5f) {
+        gfx_outline_rect(x, y, w, h, t, c);
+        return;
+    }
+
+    const int SEG = 5;
+    const f32 PI_HALF = 1.5707963f;
+    f32 ox[28], oy[28], ix[28], iy[28];
+    f32 ri = (r > t) ? (r - t) : 0.5f;
+    int n = 0;
+
+    for (int i = 0; i <= SEG; i++) {
+        f32 a = -PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
+        f32 ca = cosf(a), sa = sinf(a);
+        ox[n] = (x + w - r) + ca * r;      oy[n] = (y + r) + sa * r;
+        ix[n] = (x + w - t - ri) + ca * ri; iy[n] = (y + t + ri) + sa * ri;
+        n++;
+    }
+    for (int i = 0; i <= SEG; i++) {
+        f32 a = PI_HALF * ((f32)i / (f32)SEG);
+        f32 ca = cosf(a), sa = sinf(a);
+        ox[n] = (x + w - r) + ca * r;      oy[n] = (y + h - r) + sa * r;
+        ix[n] = (x + w - t - ri) + ca * ri; iy[n] = (y + h - t - ri) + sa * ri;
+        n++;
+    }
+    for (int i = 0; i <= SEG; i++) {
+        f32 a = PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
+        f32 ca = cosf(a), sa = sinf(a);
+        ox[n] = (x + r) + ca * r;          oy[n] = (y + h - r) + sa * r;
+        ix[n] = (x + t + ri) + ca * ri;    iy[n] = (y + h - t - ri) + sa * ri;
+        n++;
+    }
+    for (int i = 0; i <= SEG; i++) {
+        f32 a = 2.0f * PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
+        f32 ca = cosf(a), sa = sinf(a);
+        ox[n] = (x + r) + ca * r;          oy[n] = (y + r) + sa * r;
+        ix[n] = (x + t + ri) + ca * ri;    iy[n] = (y + t + ri) + sa * ri;
+        n++;
+    }
+
+    setup_solid_state();
+    GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, (u16)((n + 1) * 2));
+    for (int i = 0; i <= n; i++) {
+        int k = (i == n) ? 0 : i;
+        GX_Position3f32(ox[k], oy[k], 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(ix[k], iy[k], 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+    }
+    GX_End();
+}
+
+void gfx_wii_panel(f32 x, f32 y, f32 w, f32 h, f32 r) {
+    /* Soft Wii drop shadow */
+    gfx_wii_rounded_rect(x + 2.0f, y + 3.0f, w, h, r,
+                         RGBA(72, 92, 114, 48), RGBA(52, 70, 92, 62));
+    /* Crisp frosted white/silver Wii modal surface */
+    gfx_wii_rounded_rect(x, y, w, h, r,
+                         RGBA(253, 254, 255, 248), RGBA(234, 240, 248, 248));
+    /* Top glass sheen */
+    f32 sheen_h = (h * 0.28f < 28.0f) ? (h * 0.28f) : 28.0f;
+    gfx_wii_rounded_rect(x + 2.0f, y + 2.0f, w - 4.0f, sheen_h, (r > 3.0f ? r - 2.0f : r),
+                         RGBA(255, 255, 255, 160), RGBA(255, 255, 255, 12));
+    /* Clean metallic Wii silver-blue rim */
+    gfx_wii_rounded_outline(x, y, w, h, r, 2.0f, RGBA(148, 178, 206, 245));
+}
+
+void gfx_wii_button(f32 x, f32 y, f32 w, f32 h, f32 r, bool active, bool hovered, bool primary) {
+    /* Subtle soft drop shadow */
+    gfx_wii_rounded_rect(x + 1.0f, y + 2.0f, w, h, r,
+                         RGBA(65, 86, 110, 42), RGBA(50, 70, 94, 58));
+
+    GXColor top, bot, rim;
+    if (primary) {
+        top = hovered ? RGBA(52, 208, 255, 255) : RGBA(16, 184, 242, 255);
+        bot = hovered ? RGBA(0, 152, 218, 255)  : RGBA(0, 134, 202, 255);
+        rim = hovered ? RGBA(168, 238, 255, 255): RGBA(0, 112, 174, 255);
+    } else if (active) {
+        top = RGBA(224, 247, 255, 255);
+        bot = RGBA(184, 232, 252, 255);
+        rim = RGBA(0, 168, 232, 255);
+    } else if (hovered) {
+        top = RGBA(242, 251, 255, 255);
+        bot = RGBA(214, 240, 252, 255);
+        rim = RGBA(42, 194, 246, 255);
+    } else {
+        top = RGBA(255, 255, 255, 248);
+        bot = RGBA(226, 233, 242, 248);
+        rim = RGBA(170, 186, 204, 240);
+    }
+
+    gfx_wii_rounded_rect(x, y, w, h, r, top, bot);
+    /* Top glossy Wii highlight */
+    gfx_wii_rounded_rect(x + 2.0f, y + 1.5f, w - 4.0f, h * 0.44f,
+                         (r > 2.0f ? r - 1.5f : r),
+                         RGBA(255, 255, 255, primary ? 115 : 145),
+                         RGBA(255, 255, 255, 10));
+    gfx_wii_rounded_outline(x, y, w, h, r, (active || hovered) ? 2.0f : 1.5f, rim);
+}
+
+void gfx_wii_circle_badge(f32 cx, f32 cy, f32 r, GXColor fill, GXColor border) {
+    gfx_wii_rounded_rect(cx - r, cy - r, r * 2.0f, r * 2.0f, r, fill, fill);
+    gfx_wii_rounded_outline(cx - r, cy - r, r * 2.0f, r * 2.0f, r, 2.0f, border);
+}
+
 f32 gfx_text_width(f32 scale, const char *str) {
     if (!str) return 0.0f;
     return (f32)strlen(str) * 8.0f * scale;
@@ -534,6 +750,42 @@ void gfx_text_clipped(f32 x, f32 y, f32 max_w, f32 scale, GXColor c, const char 
     }
 }
 
+void gfx_text_wii(f32 x, f32 y, f32 scale, GXColor c, const char *str) {
+    gfx_text(x, y + 1.0f, scale, RGBA(255, 255, 255, 175), str);
+    gfx_text(x, y, scale, c, str);
+}
+
+void gfx_text_wii_center(f32 cx, f32 y, f32 scale, GXColor c, const char *str) {
+    f32 w = gfx_text_width(scale, str);
+    gfx_text_wii(cx - w * 0.5f, y, scale, c, str);
+}
+
+void gfx_text_wii_clipped(f32 x, f32 y, f32 max_w, f32 scale, GXColor c, const char *str) {
+    if (!str || !str[0]) return;
+    int max_chars = (int)(max_w / (8.0f * scale));
+    if (max_chars <= 0) return;
+
+    char tmp[128];
+    int len = (int)strlen(str);
+    if (len <= max_chars) {
+        gfx_text_wii(x, y, scale, c, str);
+    } else {
+        int copy_n = max_chars;
+        if (copy_n >= (int)sizeof(tmp)) copy_n = (int)sizeof(tmp) - 1;
+        if (copy_n > 3) {
+            memcpy(tmp, str, (size_t)(copy_n - 3));
+            tmp[copy_n - 3] = '.';
+            tmp[copy_n - 2] = '.';
+            tmp[copy_n - 1] = '.';
+            tmp[copy_n] = '\0';
+        } else {
+            memcpy(tmp, str, (size_t)copy_n);
+            tmp[copy_n] = '\0';
+        }
+        gfx_text_wii(x, y, scale, c, tmp);
+    }
+}
+
 static void draw_tri(f32 x0, f32 y0, f32 x1, f32 y1, f32 x2, f32 y2, GXColor c) {
     GX_Begin(GX_TRIANGLES, GX_VTXFMT0, 3);
         GX_Position3f32(x0, y0, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
@@ -544,14 +796,17 @@ static void draw_tri(f32 x0, f32 y0, f32 x1, f32 y1, f32 x2, f32 y2, GXColor c) 
 
 void gfx_draw_pointer(f32 x, f32 y, bool pressed) {
     setup_solid_state();
-    GXColor sh = RGBA(0, 0, 0, 180);
-    draw_tri(x + 2, y + 2, x + 2, y + 24, x + 10, y + 18, sh);
-    draw_tri(x + 2, y + 2, x + 10, y + 18, x + 19, y + 19, sh);
+    /* Soft OG Wii cursor drop shadow */
+    GXColor sh = RGBA(60, 82, 106, 95);
+    draw_tri(x + 3, y + 3, x + 3, y + 25, x + 11, y + 19, sh);
+    draw_tri(x + 3, y + 3, x + 11, y + 19, x + 20, y + 20, sh);
 
-    GXColor bd = pressed ? RGBA(255, 224, 88, 255) : RGBA(155, 132, 255, 255);
-    draw_tri(x - 1, y - 1, x - 1, y + 23, x + 8, y + 16, bd);
-    draw_tri(x - 1, y - 1, x + 8, y + 16, x + 18, y + 17, bd);
+    /* Iconic OG Wii Cyan outer aura (brightens when A is held) */
+    GXColor halo = pressed ? RGBA(0, 140, 212, 235) : RGBA(40, 198, 248, 225);
+    draw_tri(x - 2, y - 2, x - 2, y + 24, x + 9, y + 17, halo);
+    draw_tri(x - 2, y - 2, x + 9, y + 17, x + 19, y + 18, halo);
 
+    /* Crisp white Wii pointer core */
     GXColor fl = RGBA(255, 255, 255, 255);
     draw_tri(x + 1, y + 2, x + 1, y + 19, x + 7, y + 14, fl);
     draw_tri(x + 1, y + 2, x + 7, y + 14, x + 14, y + 15, fl);

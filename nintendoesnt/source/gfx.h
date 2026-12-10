@@ -23,13 +23,25 @@ void gfx_end_frame(void);
 void gfx_fill_rect(f32 x, f32 y, f32 w, f32 h, GXColor c);
 void gfx_grad_rect(f32 x, f32 y, f32 w, f32 h, GXColor top, GXColor bottom);
 void gfx_outline_rect(f32 x, f32 y, f32 w, f32 h, f32 thickness, GXColor c);
+
+// Authentic OG Wii System Menu UI primitives (porcelain silver, glossy glass, cyan glow)
+void gfx_wii_backdrop(void);
+void gfx_wii_rounded_rect(f32 x, f32 y, f32 w, f32 h, f32 r, GXColor top, GXColor bottom);
+void gfx_wii_rounded_outline(f32 x, f32 y, f32 w, f32 h, f32 r, f32 t, GXColor c);
+void gfx_wii_panel(f32 x, f32 y, f32 w, f32 h, f32 r);
+void gfx_wii_button(f32 x, f32 y, f32 w, f32 h, f32 r, bool active, bool hovered, bool primary);
+void gfx_wii_circle_badge(f32 cx, f32 cy, f32 r, GXColor fill, GXColor border);
+
 void gfx_text(f32 x, f32 y, f32 scale, GXColor c, const char *str);
 void gfx_text_shadow(f32 x, f32 y, f32 scale, GXColor c, const char *str);
 void gfx_text_center(f32 cx, f32 y, f32 scale, GXColor c, const char *str);
 void gfx_text_clipped(f32 x, f32 y, f32 max_w, f32 scale, GXColor c, const char *str);
+void gfx_text_wii(f32 x, f32 y, f32 scale, GXColor c, const char *str);
+void gfx_text_wii_center(f32 cx, f32 y, f32 scale, GXColor c, const char *str);
+void gfx_text_wii_clipped(f32 x, f32 y, f32 max_w, f32 scale, GXColor c, const char *str);
 f32  gfx_text_width(f32 scale, const char *str);
 
-// Crisp 60fps Wiimote IR Pointer Cursor (GameCube indigo/white)
+// Crisp 60fps OG Wii Wiimote IR Pointer Cursor (white glove arrow + Wii cyan halo)
 void gfx_draw_pointer(f32 x, f32 y, bool pressed);
 
 // Guaranteed real-Wii 3D Cover Flow renderer (perspective-subdivided into proven ortho GX!)

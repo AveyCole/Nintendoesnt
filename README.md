@@ -1,46 +1,67 @@
 # Nintendoesn't
 
-**A 60 FPS 3D Cover Flow, Per-Game Profile, Wiimote IR & 4:3 CRT-tuned fork of [FIX94/Nintendont](https://github.com/FIX94/Nintendont).**
+**An OG Wii-styled 60 FPS 3D Cover Flow, Online BBA Multiplayer, Per-Game Profile & 4:3 CRT-tuned fork of [FIX94/Nintendont](https://github.com/FIX94/Nintendont).**
 
 > *"Does what Nintendont doesn't."*
 
-**Nintendoesn't** is a **100% standalone, single-`boot.dol` drop-in replacement** for Nintendont — no separate `/apps/Nintendont/` installation needed! It combines a hardware-GX **60 FPS 3D Cover Flow** frontend with the full Nintendont GameCube kernel embedded directly inside `boot.dol` (loaded straight from RAM in ~3 ms), giving you 100% GameCube compatibility with zero extra files on your SD card.
+**Nintendoesn't v3.0** is a **100% standalone, single-`boot.dol` drop-in replacement** for Nintendont — no separate `/apps/Nintendont/` installation needed! It wraps a custom-patched Nintendont GameCube kernel directly inside `boot.dol` with an authentic **OG Wii System Menu visual interface**, **built-in Online BBA Multiplayer + Bridgeless Wii-to-Wii UDP LAN Relay**, and an installable **Wii Home Menu Forwarder Channel (`NDNT`)**.
 
 ---
 
-## Features Added in Nintendoesn't (`nintendoesnt/`)
+## What's New in Nintendoesn't v3.0
 
-- **60 FPS 3D Cover Flow Shelf** — Smooth spring-animated 3D GameCube DVD cases with glossy studio floor reflections, generous 4:3 CRT overscan-safe margins, and a 17-slot background LRU cover cache.
-- **Interactive 360° 3D Case Inspect + Sliding Mini-Disc** — Press `+` (or click `[+] 3D FLIP`) to spin any GameCube case 360° using the D-Pad or by **tilting your Wiimote**, flip Front ↔ Back with `A`, and slide out the spinning circular GameCube mini-disc (`2`). Auto-fetches full wrap-around box art (`coverfull`) and mini-disc art (`disc`) from GameTDB on demand.
-- **Wiimote IR Motion Pointer + A–Z Quick-Jump Bar** — Point at the left/right edges to glide through large 100+ game libraries, click any letter on the `# A–Z` scrubber (or tap `D-Pad Up/Down` to jump letter-by-letter), and click filter tabs directly.
-- **Per-Game Settings Profiles (`sd:/apps/nintendoesnt/profiles/<ID6>.ini`)** — Override settings per game without changing your global `nincfg.bin`:
-  - Video Mode (`Auto`, `Force NTSC`, `Force PAL60`, `Force 480p`)
-  - **CRT Sharp Mode** (`NIN_VID_FORCE_DF` — Force Deflicker OFF for razor-sharp 480i/480p!)
-  - Video Width (`Auto`, `640px`–`720px`), Force Widescreen (16:9)
-  - GameCube BIOS Intro (`ipl.bin` auto-detection & per-game Skip/Play toggle)
-  - Native Control (GC Ports), Memory Card Emulation & Multi-Card, Ocarina/Gecko Cheats
-- **Automatic Multi-Disc Grouping** — Collapses 2-disc games into one cover with a `[2 DISCS]` badge and opens a clean **Disc 1 / Disc 2** picker on launch.
-- **Favorites, Recently Played & Smart Filters** — Star favorites (`*FAV`), sort by `RECENT` play history, or filter by `2-DISC` and `SAVES`.
-- **Memory Card Save Badges & 1-Button SD Backups** — Detects `/saves/<ID4>.raw` files (`[MEM]` badge) and backs up individual saves or your entire `/saves/` folder to `sd:/saves_backup/` in one click.
-- **Ocarina / Gecko Cheat Badges & Auto-Wiring** — Detects `/codes/<ID6>.gct` (`[GCT]` badge) and automatically wires `NIN_CFG_CHEAT_PATH` when cheats are enabled.
-- **Built-In GameTDB Wi-Fi Cover Downloader** — Press `2` (or `Y` on GameCube) to batch-download missing box art over Wi-Fi directly to SD.
-- **48 kHz Synthesized GameCube Menu Audio** — Soft cube-ticks, case-flip chimes, launch chord, and subtle ambient pad (muteable in Global Settings).
+- **Authentic OG Wii System Menu Visual Design** — Luminous porcelain-white & cool silver backdrop with classic Wii horizontal pinstripes, glossy rounded pill buttons, frosted glass modal cards, glowing **Wii Cyan (`#00A8E8`)** highlights, OG Wii white/cyan IR pointer, and reflective gallery Cover Flow floor.
+- **Built-In Nintendoesn't Online & BBA Multiplayer Hub (`[2] ONLINE`)**:
+  - Full **Broadband Adapter (BBA) Emulation** & **Wii Network Profile (Slot 1/2/3)** toggles globally and per-game.
+  - Auto-detects all 6 native GameCube BBA titles (`[BBA LAN]` / `[BBA NET]` badges + `BBA` filter tab): *Mario Kart: Double Dash!!*, *Kirby Air Ride*, *1080° Avalanche*, *Phantasy Star Online Ep. I & II*, *PSO Ep. III*, and *Homeland*.
+  - **Live Room Browser**, **4-Letter Room Codes**, and an **OG Wii On-Screen Keyboard** (Wiimote IR + D-Pad).
+  - **1-Click Built-In BBA Helper Cheats** — Auto-generates FIX94's official `1080° Avalanche` Wait-for-Connection and `PSO` US-QWERTY keyboard `.gct` files right to `/codes/<ID6>.gct`.
+- **Bridgeless Wii-to-Wii Internet LAN Relay (Patched ARM Kernel `kernel/sock.c` + `server/`)**:
+  - Play *Mario Kart: Double Dash!!*, *Kirby Air Ride*, and *1080° Avalanche* over the internet with other Nintendoesn't users **without XLink Kai or a PC bridge per player**!
+  - Hosts and guests enter the same 4-letter Room Code in `[2] ONLINE` (Host uses Slot 1 `10.13.37.1`, friends use Slots 2–4), launch straight into the game, and select LAN Mode.
+  - Includes a zero-dependency open-source Python 3 **Lobby & UDP Relay Server** (`server/nintendoesnt_server.py` + `Dockerfile`) that runs anywhere (home PC, VPS, Fly.io, Railway, etc.).
+- **Installable Wii Home Menu Forwarder Channel (`wad/Nintendoesnt_Channel_NDNT.wad`)**:
+  - Title ID **`NDNT`** (`00010001-4E444E54`), **IOS58**, and **AHBPROT (`0x03`)** enabled.
+  - Pairs directly with **In-Game Exit Return Target → `NDNT CHANNEL`** so pressing `R + Z + B + D-Down` inside any GameCube game returns straight back to Nintendoesn't!
+  - Also includes `nintendoesnt_forwarder.dol` for Priiloader autoboot / return-to.
+- **60 FPS 3D Cover Flow + 360° Interactive Case Inspect** — Flip boxes Front ↔ Back (`A`), spin via D-Pad or Wiimote accelerometer tilt, and slide out the spinning circular GameCube Mini-Disc (`2`).
+- **Per-Game Profiles, Auto Multi-Disc Grouping, Silent Fast MemCard Pre-Creation, Save Backups & GameTDB Wi-Fi Cover Downloader**.
 
 ---
 
 ## Quick Installation (Drag & Drop)
 
 1. Download **`Nintendoesnt_SD.zip`** from the [Releases](https://github.com/AveyCole/Nintendoesnt/releases) page.
-2. Extract the `apps/` folder directly onto the root of your Wii SD card (no separate Nintendont install required!):
+2. Extract directly onto the root of your Wii SD card:
    ```text
-   sd:/apps/nintendoesnt/boot.dol   (Complete standalone Nintendoesn't + embedded GameCube kernel)
+   sd:/apps/nintendoesnt/boot.dol        (Complete standalone Nintendoesn't + patched ARM kernel)
    sd:/apps/nintendoesnt/meta.xml
    sd:/apps/nintendoesnt/icon.png
+   sd:/wad/Nintendoesnt_Channel_NDNT.wad (Optional: Wii Home Menu Channel Forwarder)
+   sd:/nintendoesnt_forwarder.dol        (Optional: Priiloader Forwarder DOL)
    ```
 3. Put your GameCube games in `/games/` (ISO, GCM, CISO, or FST — same layout as Nintendont).
-4. Launch **Nintendoesn't** from The Homebrew Channel!
+4. Launch **Nintendoesn't** from The Homebrew Channel — or install `sd:/wad/Nintendoesnt_Channel_NDNT.wad` to your **Wii Home Menu** using **YAWM ModMii Edition** or **Wii Mod Lite** *(always make sure Priiloader / BootMii brick protection is installed before installing any custom channel WAD)*.
 
-*(Already have covers in `/images/`, `/apps/usbloader_gx/images/`, or `/apps/nintendont/covers/`? Nintendoesn't automatically finds and loads them!)*
+---
+
+## Playing Online with Other Nintendoesn't Users
+
+### Option A: Internet LAN Games (*Double Dash!!*, *Kirby Air Ride*, *1080° Avalanche*)
+1. Run the zero-dependency relay server on any machine or cloud host with UDP `44777` & TCP `44778` open:
+   ```bash
+   python server/nintendoesnt_server.py --udp-port 44777 --http-port 44778
+   ```
+   *(Or deploy `server/Dockerfile` to any Docker host!)*
+2. On each Wii in **Nintendoesn't**, press **`2`** (or click **`[2] ONLINE`**):
+   - Set **Relay Server** to the server's IP/hostname.
+   - Pick the same **4-Letter Room Code** (e.g., `KART`).
+   - Host selects **Slot 1 (`10.13.37.1`)**; friends select **Slots 2–4** (or click the room in **Live Lobby Rooms**).
+   - Click **`LAUNCH VIA RELAY`** and enter **LAN Mode** in-game!
+
+### Option B: Direct Internet Games (*Phantasy Star Online* / *Homeland*)
+- Press **`2` → `LOCAL LAN / PSO`** (or enable **BBA Emulation** in `[1] Game` / `[B] Wii Options`).
+- In *PSO*, set Network Settings to **DHCP Auto** and enter your private server DNS (e.g. Schthack / Sylverant). Press **`1` → Install BBA Helper Cheat** to enable US-QWERTY USB keyboard support automatically.
 
 ---
 
@@ -50,39 +71,19 @@
 |---|---|
 | **`Left` / `Right`** *(or Wiimote IR edge glide)* | Slide through 3D Cover Flow |
 | **`Up` / `Down`** *(or click A–Z bar)* | Jump to Previous / Next Starting Letter (`# A–Z`) |
-| **`A`** *(or click center cover)* | Launch Game *(opens Disc 1 / Disc 2 picker on 2-disc games)* |
+| **`A`** *(or click `[A] PLAY`)* | Launch Game *(opens Disc 1 / Disc 2 picker on 2-disc games)* |
 | **`+`** *(GC `R`)* | Open **360° 3D Case Inspect** (`A` Flip 180°, `Left/Right/Tilt` Spin, `2` Slide Disc) |
-| **`-`** *(GC `L`)* | Cycle Filter (`ALL` → `*FAV` → `RECENT` → `2-DISC` → `SAVES`) |
-| **`1`** *(GC `X`)* | **Per-Game Profile**, Favorite Toggle, Cheats & Save Backup |
-| **`2`** *(GC `Y`)* | Batch-Download Missing Covers from GameTDB over Wi-Fi |
-| **`B`** | **Global Settings**, Backup All Saves, or Open Classic Nintendont Menu |
-| **`HOME`** *(GC `Start`)* | Exit to Homebrew Channel |
+| **`-`** *(GC `L`)* | Cycle Filter (`ALL` → `*FAV` → `REC` → `2-DC` → `BBA` → `SAVE`) |
+| **`1`** *(GC `X`)* | **Per-Game Profile**, BBA Settings, 1-Click BBA Cheat & Save Backup |
+| **`2`** *(GC `Y`)* | **Nintendoesn't Online / BBA Multiplayer Hub** |
+| **`B`** | **Wii Options** (Global Settings, Download Covers, Backup All Saves) |
+| **`HOME`** *(GC `Start`)* | Exit to Wii Menu / Homebrew Channel |
 
 ---
 
 ## Building from Source
 
-### Building the Nintendoesn't Frontend (`nintendoesnt/`)
-Builds cleanly on modern **devkitPro** (`devkitPPC` + `libogc 2.x`) — BearSSL is bundled in `nintendoesnt/third_party/bearssl/`:
-
-- **Windows (PowerShell):**
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File nintendoesnt\build.ps1
-  ```
-- **Linux / macOS / WSL:**
-  ```bash
-  make -C nintendoesnt
-  ```
-
-### Building Upstream Nintendont Core (`loader/` & `kernel/`)
-Upstream Nintendont retains its original `Build.bat` / `Build.sh` toolchain requirements (**devkitARM r53-1**, **devkitPPC r35-2**, **libOGC 1.8.23-1**). See upstream notes below.
-
----
-
-## Credits & Upstream Nintendont
-
-**Nintendoesn't** is a fork of [FIX94/Nintendont](https://github.com/FIX94/Nintendont). Huge credit to **FIX94**, **crediar**, **gerbilsoft**, **JoostinOnline**, **GreyRogue**, and all Nintendont contributors for making GameCube playback on Wii and vWii possible.
-
-### Upstream Nintendont Highlights
-* Full-speed loading from SD or USB (1:1 ISO, shrunken GCM/ISO, CISO, FST, and retail optical discs on Wii)
-* Memory card emulation, disc audio streaming, Bluetooth / USB HID / official GameCube Adapter support, BBA emulation ([BBA_Readme.md](BBA_Readme.md)), cheat codes, disc switching, and reset combos (`R + Z + Start` / `R + Z + B + D-Pad Down`)
+- **ARM Kernel (`kernel/`):** `make -C kernel windows=1` (builds `loader/data/kernel.zip`)
+- **Nintendoesn't Standalone DOL (`nintendoesnt/`):** `make -C nintendoesnt` (automatically injects `kernel.zip` via `patch_kernel.py` and builds `nintendoesnt/boot.dol`)
+- **Home Menu Forwarder DOL (`forwarder/`):** `make -C forwarder`
+- **Lobby & UDP Relay Server (`server/`):** `python server/nintendoesnt_server.py --self-test`

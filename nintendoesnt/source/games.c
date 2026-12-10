@@ -226,6 +226,19 @@ void games_refresh_badges(GameLibrary *lib) {
 
         /* 3. Per-game profile existence check */
         g->has_profile = profiles_exists(g->id);
+
+        /* 4. Native Broadband Adapter (BBA) LAN / Online title detection */
+        if (strncmp(g->id, "GM4", 3) == 0 ||  /* Mario Kart: Double Dash!! */
+            strncmp(g->id, "GKY", 3) == 0 ||  /* Kirby Air Ride */
+            strncmp(g->id, "GTE", 3) == 0) {  /* 1080 Avalanche */
+            g->bba_mode = 1;
+        } else if (strncmp(g->id, "GPO", 3) == 0 || /* PSO Ep 1&2 / Plus */
+                   strncmp(g->id, "GPS", 3) == 0 || /* PSO Ep III */
+                   strncmp(g->id, "GHE", 3) == 0) { /* Homeland */
+            g->bba_mode = 2;
+        } else {
+            g->bba_mode = 0;
+        }
     }
     /* Apply Favorites & Play History from library.ini */
     profiles_apply_library_meta(lib);

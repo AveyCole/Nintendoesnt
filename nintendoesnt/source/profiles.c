@@ -37,6 +37,8 @@ void profiles_defaults(GameProfile *p) {
     p->cheats        = OVR_GLOBAL;
     p->rem_limit     = OVR_GLOBAL;
     p->video_scale   = -1;
+    p->bba_emu       = OVR_GLOBAL;
+    p->bba_profile   = -1;
 }
 
 bool profiles_is_default(const GameProfile *p) {
@@ -49,7 +51,9 @@ bool profiles_is_default(const GameProfile *p) {
             p->memcard_multi == OVR_GLOBAL &&
             p->cheats == OVR_GLOBAL &&
             p->rem_limit == OVR_GLOBAL &&
-            p->video_scale == -1);
+            p->video_scale == -1 &&
+            p->bba_emu == OVR_GLOBAL &&
+            p->bba_profile == -1);
 }
 
 bool profiles_exists(const char *id6) {
@@ -84,6 +88,8 @@ bool profiles_load(const char *id6, GameProfile *p) {
         else if (strcmp(k, "cheats") == 0)        p->cheats = v;
         else if (strcmp(k, "rem_limit") == 0)     p->rem_limit = v;
         else if (strcmp(k, "video_scale") == 0)   p->video_scale = v;
+        else if (strcmp(k, "bba_emu") == 0)       p->bba_emu = v;
+        else if (strcmp(k, "bba_profile") == 0)   p->bba_profile = v;
     }
     fclose(f);
     return true;
@@ -110,6 +116,8 @@ bool profiles_save(const char *id6, const GameProfile *p) {
     fprintf(f, "cheats=%d\n", p->cheats);
     fprintf(f, "rem_limit=%d\n", p->rem_limit);
     fprintf(f, "video_scale=%d\n", p->video_scale);
+    fprintf(f, "bba_emu=%d\n", p->bba_emu);
+    fprintf(f, "bba_profile=%d\n", p->bba_profile);
     fclose(f);
     return true;
 }
@@ -161,9 +169,13 @@ void profiles_apply_to_nincfg(const NIN_CFG *global_cfg, const GameProfile *prof
     apply_bit(&out_cfg->Config, NIN_CFG_MC_MULTI,   prof->memcard_multi);
     apply_bit(&out_cfg->Config, NIN_CFG_CHEATS,     prof->cheats);
     apply_bit(&out_cfg->Config, NIN_CFG_REMLIMIT,   prof->rem_limit);
+    apply_bit(&out_cfg->Config, NIN_CFG_BBA_EMU,    prof->bba_emu);
 
     if (prof->video_scale >= 0) {
         out_cfg->VideoScale = (signed char)prof->video_scale;
+    }
+    if (prof->bba_profile >= 0 && prof->bba_profile <= 2) {
+        out_cfg->NetworkProfile = (unsigned char)prof->bba_profile;
     }
 
     /* Auto-populate CheatPath when Ocarina cheats are enabled and a .gct file exists */
@@ -182,23 +194,32 @@ void prefs_defaults(AppPrefs *pr) {
     pr->ir_enabled       = true;
     pr->crt_sharp_preset = false;
     pr->exit_target      = EXIT_HBC;
+    snprintf(pr->nickname, sizeof(pr->nickname), "WIIPLAYER");
+    snprintf(pr->relay_host, sizeof(pr->relay_host), "192.168.1.100");
+    pr->lobby_port       = 44778;
+    pr->relay_port       = 44777;
 }
 
 void prefs_load(AppPrefs *pr) {
     prefs_defaults(pr);
     FILE *f = fopen(PREFS_INI, "r");
     if (!f) return;
-    char line[96];
+    char line[128];
     while (fgets(line, sizeof(line), f)) {
         trim_crlf(line);
         char *eq = strchr(line, '=');
         if (!eq) continue;
         *eq = '\0';
-        int v = atoi(eq + 1);
+        const char *val = eq + 1;
+        int v = atoi(val);
         if      (strcmp(line, "sfx") == 0)     pr->sfx_enabled = (v != 0);
         else if (strcmp(line, "ambient") == 0) pr->ambient_bgm = (v != 0);
         else if (strcmp(line, "ir") == 0)      pr->ir_enabled  = (v != 0);
         else if (strcmp(line, "exit_target") == 0 && v >= 0 && v <= 2) pr->exit_target = v;
+        else if (strcmp(line, "nickname") == 0 && val[0]) snprintf(pr->nickname, sizeof(pr->nickname), "%.15s", val);
+        else if (strcmp(line, "relay_host") == 0 && val[0]) snprintf(pr->relay_host, sizeof(pr->relay_host), "%.63s", val);
+        else if (strcmp(line, "lobby_port") == 0 && v > 0 && v <= 65535) pr->lobby_port = (u16)v;
+        else if (strcmp(line, "relay_port") == 0 && v > 0 && v <= 65535) pr->relay_port = (u16)v;
     }
     fclose(f);
 }
@@ -211,6 +232,10 @@ void prefs_save(const AppPrefs *pr) {
     fprintf(f, "ambient=%d\n", pr->ambient_bgm ? 1 : 0);
     fprintf(f, "ir=%d\n", pr->ir_enabled ? 1 : 0);
     fprintf(f, "exit_target=%d\n", pr->exit_target);
+    fprintf(f, "nickname=%s\n", pr->nickname);
+    fprintf(f, "relay_host=%s\n", pr->relay_host);
+    fprintf(f, "lobby_port=%u\n", (unsigned)pr->lobby_port);
+    fprintf(f, "relay_port=%u\n", (unsigned)pr->relay_port);
     fclose(f);
 }
 

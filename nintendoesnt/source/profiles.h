@@ -32,6 +32,8 @@ typedef struct {
     int cheats;        /* TriOverride */
     int rem_limit;     /* TriOverride */
     int video_scale;   /* -1 = Global, 0 = Auto, 40..120 = width (640..720) */
+    int bba_emu;       /* TriOverride: Broadband Adapter Emulation */
+    int bba_profile;   /* -1 = Global, 0..2 = Wii Network Profile 1..3 */
 } GameProfile;
 
 typedef enum {
@@ -47,6 +49,10 @@ typedef struct {
     bool ir_enabled;
     bool crt_sharp_preset; /* Convenience flag indicator */
     int  exit_target;      /* ExitTarget */
+    char nickname[16];     /* Player display name in Online Lobby */
+    char relay_host[64];   /* Nintendoesn't Lobby & UDP Relay server host/IP */
+    u16  lobby_port;       /* HTTP Lobby API port (default 44778) */
+    u16  relay_port;       /* UDP BBA Relay port (default 44777) */
 } AppPrefs;
 
 void profiles_defaults(GameProfile *p);

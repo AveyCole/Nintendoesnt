@@ -42,6 +42,7 @@ enum {
     NIN_CFG_NATIVE_SI  = (1u << 14),
     NIN_CFG_CC_RUMBLE  = (1u << 17),
     NIN_CFG_SKIP_IPL   = (1u << 18),
+    NIN_CFG_BBA_EMU    = (1u << 19),
 };
 
 enum {
