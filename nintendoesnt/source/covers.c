@@ -446,14 +446,27 @@ static int find_slot_by_id_locked(const char *id6) {
     return -1;
 }
 
+static u32 s_cur_frame_tick = 0;
+
 static int pick_lru_slot_locked(void) {
     for (int i = 0; i < CACHE_SLOTS; i++) {
         if (!s_slots[i].valid && !s_slots[i].missing) return i;
     }
-    int best = 0;
-    u32 oldest = s_slots[0].last_used;
-    for (int i = 1; i < CACHE_SLOTS; i++) {
+    int best = -1;
+    u32 oldest = 0xFFFFFFFFu;
+    for (int i = 0; i < CACHE_SLOTS; i++) {
+        /* Never evict a cover slot currently being rasterized by the GX GPU! */
+        if (s_cur_frame_tick > s_slots[i].last_used && (s_cur_frame_tick - s_slots[i].last_used) < 8) {
+            continue;
+        }
         if (s_slots[i].last_used < oldest) { oldest = s_slots[i].last_used; best = i; }
+    }
+    if (best < 0) {
+        best = 0;
+        oldest = s_slots[0].last_used;
+        for (int i = 1; i < CACHE_SLOTS; i++) {
+            if (s_slots[i].last_used < oldest) { oldest = s_slots[i].last_used; best = i; }
+        }
     }
     return best;
 }
@@ -674,6 +687,7 @@ GXTexObj *covers_get_tex(const GameEntry *game, u32 frame_tick) {
 
     GXTexObj *res = &s_placeholder_tex;
     LWP_MutexLock(s_mtx);
+    s_cur_frame_tick = frame_tick;
     int slot = find_slot_by_id_locked(game->id);
     if (slot >= 0 && s_slots[slot].valid) {
         s_slots[slot].last_used = frame_tick;

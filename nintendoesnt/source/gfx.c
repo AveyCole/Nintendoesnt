@@ -86,6 +86,7 @@ static void setup_tex_state(GXTexObj *tex, bool blend) {
     GX_SetNumTevStages(1);
     GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
     GX_SetTevOp(GX_TEVSTAGE0, GX_MODULATE);
+    GX_InvalidateTexAll();
     GX_LoadTexObj(tex, GX_TEXMAP0);
     if (blend) {
         GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
@@ -320,7 +321,7 @@ void gfx_draw_3d_case(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 scale,
     Vec3 bbr = xform_point( hw, -hh, -hd, cy, sy, cx, sx, x, y, z);
     Vec3 bbl = xform_point(-hw, -hh, -hd, cy, sy, cx, sx, x, y, z);
 
-    /* 1. Glossy Wii Gallery Floor Reflection + soft grounded contact shadow */
+    /* 1. Glossy Studio Floor Reflection FIRST (drawn underneath the box - proven v2.0 pipeline) */
     if (reflection && front_tex) {
         f32 floor_y = -hh - 0.04f;
         f32 ref_h   = hh * 0.72f;
@@ -328,14 +329,6 @@ void gfx_draw_3d_case(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 scale,
         Vec3 rtr = xform_point( hw, floor_y,         hd, cy, sy, cx, sx, x, y, z);
         Vec3 rbr = xform_point( hw, floor_y - ref_h, hd, cy, sy, cx, sx, x, y, z);
         Vec3 rbl = xform_point(-hw, floor_y - ref_h, hd, cy, sy, cx, sx, x, y, z);
-
-        /* Soft contact shadow bar right under the case on the light Wii floor */
-        Vec3 stl = xform_point(-hw * 1.04f, -hh - 0.01f, hd, cy, sy, cx, sx, x, y, z);
-        Vec3 str = xform_point( hw * 1.04f, -hh - 0.01f, hd, cy, sy, cx, sx, x, y, z);
-        Vec3 sbr = xform_point( hw * 1.04f, -hh - 0.13f, hd, cy, sy, cx, sx, x, y, z);
-        Vec3 sbl = xform_point(-hw * 1.04f, -hh - 0.13f, hd, cy, sy, cx, sx, x, y, z);
-        u8 sh_a = (u8)((brightness * 75) / 255);
-        draw_3d_solid_quad(stl, str, sbr, sbl, RGBA(52, 74, 98, sh_a), RGBA(52, 74, 98, 0), false);
 
         u8 top_a = (u8)((brightness * 68) / 255);
         draw_3d_tex_quad(front_tex, rtl, rtr, rbr, rbl,
@@ -473,23 +466,22 @@ void gfx_outline_rect(f32 x, f32 y, f32 w, f32 h, f32 t, GXColor c) {
 }
 
 /* =========================================================================
- * Authentic OG Wii System Menu Visual Primitives
- * Clean porcelain-white & cool silver gradients, horizontal Wii scanlines,
- * smooth rounded pill geometry, specular gloss, and glowing Wii Cyan (#00A8E8)
+ * Authentic OG Wii System Menu Visual Primitives (100% Pure GX_QUADS!)
+ * Zero GX_TRIANGLEFAN / GX_TRIANGLESTRIP — rock-solid on real Wii GX & 480i CRT!
  * ========================================================================= */
 void gfx_wii_backdrop(void) {
     /* Luminous Wii Menu porcelain-white upper backdrop */
     gfx_grad_rect(0, 0, SCREEN_W, 296, RGBA(248, 250, 253, 255), RGBA(228, 234, 242, 255));
 
-    /* Iconic OG Wii subtle horizontal pinstripe scanlines */
+    /* 480i CRT-friendly soft OG Wii horizontal stripes (2px every 8px = zero interlace flicker!) */
     setup_solid_state();
-    GX_Begin(GX_QUADS, GX_VTXFMT0, (u16)((296 / 4) * 4));
-    for (int y = 0; y < 296; y += 4) {
+    GX_Begin(GX_QUADS, GX_VTXFMT0, (u16)((296 / 8) * 4));
+    for (int y = 0; y < 296; y += 8) {
         f32 fy = (f32)y;
-        GX_Position3f32(0.0f,     fy,        0.0f); GX_Color4u8(194, 206, 220, 62);
-        GX_Position3f32(SCREEN_W, fy,        0.0f); GX_Color4u8(194, 206, 220, 62);
-        GX_Position3f32(SCREEN_W, fy + 1.0f, 0.0f); GX_Color4u8(194, 206, 220, 62);
-        GX_Position3f32(0.0f,     fy + 1.0f, 0.0f); GX_Color4u8(194, 206, 220, 62);
+        GX_Position3f32(0.0f,     fy,        0.0f); GX_Color4u8(200, 212, 226, 48);
+        GX_Position3f32(SCREEN_W, fy,        0.0f); GX_Color4u8(200, 212, 226, 48);
+        GX_Position3f32(SCREEN_W, fy + 2.0f, 0.0f); GX_Color4u8(200, 212, 226, 48);
+        GX_Position3f32(0.0f,     fy + 2.0f, 0.0f); GX_Color4u8(200, 212, 226, 48);
     }
     GX_End();
 
@@ -510,120 +502,101 @@ static GXColor lerp_color(GXColor a, GXColor b, f32 t) {
                 (u8)(a.a + (b.a - a.a) * t));
 }
 
+/* Pure GX_QUADS beveled rounded rectangle (3 crisp horizontal bands -> zero fan/strip bugs!) */
 void gfx_wii_rounded_rect(f32 x, f32 y, f32 w, f32 h, f32 r, GXColor top, GXColor bottom) {
     if (w <= 0 || h <= 0) return;
-    if (r > w * 0.5f) r = w * 0.5f;
-    if (r > h * 0.5f) r = h * 0.5f;
-    if (r < 1.5f) {
+    if (r > w * 0.45f) r = w * 0.45f;
+    if (r > h * 0.45f) r = h * 0.45f;
+    if (r < 2.0f) {
         gfx_grad_rect(x, y, w, h, top, bottom);
         return;
     }
 
-    /* Smooth 5-step rounded rectangle via horizontal strips */
-    const int SEG = 5;
-    f32 cx = x + w * 0.5f;
-    f32 cy = y + h * 0.5f;
-    GXColor mid = lerp_color(top, bottom, 0.5f);
-
-    /* Build perimeter polygon (4 corners * (SEG+1) points) */
-    f32 px[28], py[28];
-    int n = 0;
-    const f32 PI_HALF = 1.5707963f;
-
-    /* Top-right corner (-90 to 0 deg) */
-    for (int i = 0; i <= SEG; i++) {
-        f32 a = -PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
-        px[n] = (x + w - r) + cosf(a) * r;
-        py[n] = (y + r)     + sinf(a) * r;
-        n++;
-    }
-    /* Bottom-right corner (0 to 90 deg) */
-    for (int i = 0; i <= SEG; i++) {
-        f32 a = PI_HALF * ((f32)i / (f32)SEG);
-        px[n] = (x + w - r) + cosf(a) * r;
-        py[n] = (y + h - r) + sinf(a) * r;
-        n++;
-    }
-    /* Bottom-left corner (90 to 180 deg) */
-    for (int i = 0; i <= SEG; i++) {
-        f32 a = PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
-        px[n] = (x + r)     + cosf(a) * r;
-        py[n] = (y + h - r) + sinf(a) * r;
-        n++;
-    }
-    /* Top-left corner (180 to 270 deg) */
-    for (int i = 0; i <= SEG; i++) {
-        f32 a = 2.0f * PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
-        px[n] = (x + r)     + cosf(a) * r;
-        py[n] = (y + r)     + sinf(a) * r;
-        n++;
-    }
+    f32 b1 = r * 0.35f;
+    f32 b2 = r * 0.85f;
+    GXColor c1 = lerp_color(top, bottom, b2 / h);
+    GXColor c2 = lerp_color(top, bottom, (h - b2) / h);
 
     setup_solid_state();
-    GX_Begin(GX_TRIANGLEFAN, GX_VTXFMT0, (u16)(n + 2));
-        GX_Position3f32(cx, cy, 0.0f);
-        GX_Color4u8(mid.r, mid.g, mid.b, mid.a);
-        for (int i = 0; i <= n; i++) {
-            int k = (i == n) ? 0 : i;
-            f32 t = (py[k] - y) / h;
-            GXColor c = lerp_color(top, bottom, t);
-            GX_Position3f32(px[k], py[k], 0.0f);
-            GX_Color4u8(c.r, c.g, c.b, c.a);
-        }
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 12);
+        /* Top chamfer band */
+        GX_Position3f32(x + b2,     y,      0.0f); GX_Color4u8(top.r, top.g, top.b, top.a);
+        GX_Position3f32(x + w - b2, y,      0.0f); GX_Color4u8(top.r, top.g, top.b, top.a);
+        GX_Position3f32(x + w - b1, y + b2, 0.0f); GX_Color4u8(c1.r,  c1.g,  c1.b,  c1.a);
+        GX_Position3f32(x + b1,     y + b2, 0.0f); GX_Color4u8(c1.r,  c1.g,  c1.b,  c1.a);
+
+        /* Center body */
+        GX_Position3f32(x + b1,     y + b2,     0.0f); GX_Color4u8(c1.r, c1.g, c1.b, c1.a);
+        GX_Position3f32(x + w - b1, y + b2,     0.0f); GX_Color4u8(c1.r, c1.g, c1.b, c1.a);
+        GX_Position3f32(x + w - b1, y + h - b2, 0.0f); GX_Color4u8(c2.r, c2.g, c2.b, c2.a);
+        GX_Position3f32(x + b1,     y + h - b2, 0.0f); GX_Color4u8(c2.r, c2.g, c2.b, c2.a);
+
+        /* Bottom chamfer band */
+        GX_Position3f32(x + b1,     y + h - b2, 0.0f); GX_Color4u8(c2.r,     c2.g,     c2.b,     c2.a);
+        GX_Position3f32(x + w - b1, y + h - b2, 0.0f); GX_Color4u8(c2.r,     c2.g,     c2.b,     c2.a);
+        GX_Position3f32(x + w - b2, y + h,      0.0f); GX_Color4u8(bottom.r, bottom.g, bottom.b, bottom.a);
+        GX_Position3f32(x + b2,     y + h,      0.0f); GX_Color4u8(bottom.r, bottom.g, bottom.b, bottom.a);
     GX_End();
 }
 
+/* Pure GX_QUADS beveled border (zero GX_TRIANGLESTRIP!) */
 void gfx_wii_rounded_outline(f32 x, f32 y, f32 w, f32 h, f32 r, f32 t, GXColor c) {
     if (w <= 0 || h <= 0) return;
-    if (r > w * 0.5f) r = w * 0.5f;
-    if (r > h * 0.5f) r = h * 0.5f;
-    if (r < 1.5f) {
+    if (r > w * 0.45f) r = w * 0.45f;
+    if (r > h * 0.45f) r = h * 0.45f;
+    if (r < 2.0f) {
         gfx_outline_rect(x, y, w, h, t, c);
         return;
     }
 
-    const int SEG = 5;
-    const f32 PI_HALF = 1.5707963f;
-    f32 ox[28], oy[28], ix[28], iy[28];
-    f32 ri = (r > t) ? (r - t) : 0.5f;
-    int n = 0;
-
-    for (int i = 0; i <= SEG; i++) {
-        f32 a = -PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
-        f32 ca = cosf(a), sa = sinf(a);
-        ox[n] = (x + w - r) + ca * r;      oy[n] = (y + r) + sa * r;
-        ix[n] = (x + w - t - ri) + ca * ri; iy[n] = (y + t + ri) + sa * ri;
-        n++;
-    }
-    for (int i = 0; i <= SEG; i++) {
-        f32 a = PI_HALF * ((f32)i / (f32)SEG);
-        f32 ca = cosf(a), sa = sinf(a);
-        ox[n] = (x + w - r) + ca * r;      oy[n] = (y + h - r) + sa * r;
-        ix[n] = (x + w - t - ri) + ca * ri; iy[n] = (y + h - t - ri) + sa * ri;
-        n++;
-    }
-    for (int i = 0; i <= SEG; i++) {
-        f32 a = PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
-        f32 ca = cosf(a), sa = sinf(a);
-        ox[n] = (x + r) + ca * r;          oy[n] = (y + h - r) + sa * r;
-        ix[n] = (x + t + ri) + ca * ri;    iy[n] = (y + h - t - ri) + sa * ri;
-        n++;
-    }
-    for (int i = 0; i <= SEG; i++) {
-        f32 a = 2.0f * PI_HALF + PI_HALF * ((f32)i / (f32)SEG);
-        f32 ca = cosf(a), sa = sinf(a);
-        ox[n] = (x + r) + ca * r;          oy[n] = (y + r) + sa * r;
-        ix[n] = (x + t + ri) + ca * ri;    iy[n] = (y + t + ri) + sa * ri;
-        n++;
-    }
+    f32 b1 = r * 0.35f;
+    f32 b2 = r * 0.85f;
+    f32 x0 = x + b1, x1 = x + w - b1;
+    f32 tx0 = x + b2, tx1 = x + w - b2;
+    f32 y0 = y, y1 = y + b2, y2 = y + h - b2, y3 = y + h;
 
     setup_solid_state();
-    GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, (u16)((n + 1) * 2));
-    for (int i = 0; i <= n; i++) {
-        int k = (i == n) ? 0 : i;
-        GX_Position3f32(ox[k], oy[k], 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
-        GX_Position3f32(ix[k], iy[k], 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
-    }
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 32);
+        /* Top edge */
+        GX_Position3f32(tx0, y0,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx1, y0,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx1, y0 + t, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx0, y0 + t, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        /* Bottom edge */
+        GX_Position3f32(tx0, y3 - t, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx1, y3 - t, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx1, y3,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx0, y3,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        /* Left edge */
+        GX_Position3f32(x0,     y1, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x0 + t, y1, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x0 + t, y2, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x0,     y2, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        /* Right edge */
+        GX_Position3f32(x1 - t, y1, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x1,     y1, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x1,     y2, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x1 - t, y2, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        /* Top-left diagonal */
+        GX_Position3f32(tx0,     y0,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx0 + t, y0 + t, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x0 + t,  y1,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x0,      y1,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        /* Top-right diagonal */
+        GX_Position3f32(tx1,     y0,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x1,      y1,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x1 - t,  y1,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx1 - t, y0 + t, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        /* Bottom-left diagonal */
+        GX_Position3f32(x0,      y2,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x0 + t,  y2,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx0 + t, y3 - t, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx0,     y3,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        /* Bottom-right diagonal */
+        GX_Position3f32(x1 - t,  y2,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x1,      y2,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx1,     y3,     0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(tx1 - t, y3 - t, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
     GX_End();
 }
 

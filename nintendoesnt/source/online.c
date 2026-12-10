@@ -198,18 +198,33 @@ static void *online_worker(void *arg) {
     return NULL;
 }
 
+static void ensure_online_thread(void) {
+    if (s_mtx == LWP_MUTEX_NULL) LWP_MutexInit(&s_mtx, false);
+    if (s_thr == LWP_THREAD_NULL) {
+        s_stop = false;
+        LWP_CreateThread(&s_thr, online_worker, NULL, s_stack, sizeof(s_stack), 38);
+    }
+}
+
 void online_init(void) {
     memset(&s_st, 0, sizeof(s_st));
     snprintf(s_st.status_msg, sizeof(s_st.status_msg), "Press [A] Refresh to connect to Lobby Server");
-    s_stop = false;
-    LWP_MutexInit(&s_mtx, false);
-    LWP_CreateThread(&s_thr, online_worker, NULL, s_stack, sizeof(s_stack), 55);
+    if (s_mtx == LWP_MUTEX_NULL) LWP_MutexInit(&s_mtx, false);
 }
 
 void online_shutdown(void) {
     s_stop = true;
     if (s_thr != LWP_THREAD_NULL) {
-        LWP_JoinThread(s_thr, NULL);
+        /* Only wait for thread join if not blocked inside a network socket timeout */
+        bool busy_now = false;
+        if (s_mtx != LWP_MUTEX_NULL) {
+            LWP_MutexLock(s_mtx);
+            busy_now = s_st.busy;
+            LWP_MutexUnlock(s_mtx);
+        }
+        if (!busy_now) {
+            LWP_JoinThread(s_thr, NULL);
+        }
         s_thr = LWP_THREAD_NULL;
     }
     if (s_mtx != LWP_MUTEX_NULL) {
@@ -226,6 +241,7 @@ void online_get_status(OnlineStatus *out) {
 }
 
 void online_req_refresh(const AppPrefs *prefs) {
+    ensure_online_thread();
     LWP_MutexLock(s_mtx);
     snprintf(s_req_host, sizeof(s_req_host), "%s", prefs->relay_host);
     s_req_lport = prefs->lobby_port;
@@ -237,6 +253,7 @@ void online_req_refresh(const AppPrefs *prefs) {
 }
 
 void online_req_create(const AppPrefs *prefs, const GameEntry *game, const char *room_code) {
+    ensure_online_thread();
     LWP_MutexLock(s_mtx);
     snprintf(s_req_host, sizeof(s_req_host), "%s", prefs->relay_host);
     s_req_lport = prefs->lobby_port;
@@ -252,6 +269,7 @@ void online_req_create(const AppPrefs *prefs, const GameEntry *game, const char 
 }
 
 void online_req_join(const AppPrefs *prefs, const char *room_code) {
+    ensure_online_thread();
     LWP_MutexLock(s_mtx);
     snprintf(s_req_host, sizeof(s_req_host), "%s", prefs->relay_host);
     s_req_lport = prefs->lobby_port;
