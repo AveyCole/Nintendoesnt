@@ -116,16 +116,19 @@ dol_trampoline_code(const u8 *dol_buf, char *cmdline_buf, int cmdline_len) {
         }
     }
 
-    // 4. Populate official Wii libogc struct __argv at entry + 4 (0x80004004)
+    // 4. Populate official Wii libogc struct __argv at entry + 8 (0x80004008)
+    //    (entry + 4 holds the static "_arg" marker; __system_argv points to entry + 8!)
     u32 entry = hdr->entry;
-    volatile u32 *argv_hdr = (volatile u32 *)(entry + 4);
-    if (argv_hdr[0] == 0x5F617267u) { // ARGV_MAGIC "_arg"
-        argv_hdr[1] = (u32)cmdline_buf;
-        argv_hdr[2] = (u32)cmdline_len;
-        argv_hdr[3] = 0;
-        argv_hdr[4] = 0;
-        argv_hdr[5] = 0;
-        u32 a = (entry + 4) & ~31u;
+    volatile u32 *marker = (volatile u32 *)(entry + 4);
+    if (*marker == 0x5F617267u) {
+        volatile u32 *argv_hdr = (volatile u32 *)(entry + 8);
+        argv_hdr[0] = 0x5F617267u;       // argvMagic = ARGV_MAGIC ("_arg")
+        argv_hdr[1] = (u32)cmdline_buf;  // commandLine
+        argv_hdr[2] = (u32)cmdline_len;  // length
+        argv_hdr[3] = 0;                 // argc
+        argv_hdr[4] = 0;                 // argv
+        argv_hdr[5] = 0;                 // endARGV
+        u32 a = entry & ~31u;
         __asm__ __volatile__("dcbst 0,%0; dcbst 0,%1" :: "r"(a), "r"(a + 32) : "memory");
     }
 
@@ -208,7 +211,7 @@ bool nincfg_launch_nintendont(const NIN_CFG *launch_cfg_in, const GameEntry *gam
     }
 
     // Build __argv commandLine buffer in safe MEM2 (0x91700000)
-    // argv[0] = dol path string + NUL, argv[1] = raw 544-byte NIN_CFG struct!
+    // argv[0] = dol path string + NUL, argv[1] = raw 548-byte NIN_CFG struct + trailing NUL!
     char *mem2_cmd = (char *)0x91700000;
     int p0_len = (int)strlen(found_path) + 1;
     memcpy(mem2_cmd, found_path, (size_t)p0_len);
@@ -217,6 +220,7 @@ bool nincfg_launch_nintendont(const NIN_CFG *launch_cfg_in, const GameEntry *gam
         memcpy(mem2_cmd + p0_len, &launch_cfg, sizeof(NIN_CFG));
         total_cmd_len += (int)sizeof(NIN_CFG);
     }
+    mem2_cmd[total_cmd_len++] = '\0';
     DCFlushRange(mem2_cmd, (u32)total_cmd_len + 32);
 
     // Cleanly shut down CoverFlow worker threads, audio, storage, controllers, and video
