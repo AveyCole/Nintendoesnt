@@ -1,0 +1,46 @@
+#ifndef NCF_GFX_H
+#define NCF_GFX_H
+
+#include <gccore.h>
+#include <stdbool.h>
+
+#define SCREEN_W 640
+#define SCREEN_H 480
+
+// Generous 4:3 CRT title-safe margins (verified on real Magnavox 4:3 CRT)
+#define SAFE_X 44
+#define SAFE_Y 26
+#define SAFE_W (SCREEN_W - SAFE_X * 2)
+#define SAFE_H (SCREEN_H - SAFE_Y * 2)
+
+#define RGBA(r, g, b, a) ((GXColor){ (u8)(r), (u8)(g), (u8)(b), (u8)(a) })
+
+void gfx_init(void);
+void gfx_begin_frame(void);
+void gfx_end_frame(void);
+
+// 2D CRT Overlay primitives
+void gfx_fill_rect(f32 x, f32 y, f32 w, f32 h, GXColor c);
+void gfx_grad_rect(f32 x, f32 y, f32 w, f32 h, GXColor top, GXColor bottom);
+void gfx_outline_rect(f32 x, f32 y, f32 w, f32 h, f32 thickness, GXColor c);
+void gfx_text(f32 x, f32 y, f32 scale, GXColor c, const char *str);
+void gfx_text_shadow(f32 x, f32 y, f32 scale, GXColor c, const char *str);
+void gfx_text_center(f32 cx, f32 y, f32 scale, GXColor c, const char *str);
+void gfx_text_clipped(f32 x, f32 y, f32 max_w, f32 scale, GXColor c, const char *str);
+f32  gfx_text_width(f32 scale, const char *str);
+
+// Crisp 60fps Wiimote IR Pointer Cursor (GameCube indigo/white)
+void gfx_draw_pointer(f32 x, f32 y, bool pressed);
+
+// Guaranteed real-Wii 3D Cover Flow renderer (perspective-subdivided into proven ortho GX!)
+void gfx_draw_3d_case(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 scale,
+                      GXTexObj *front_tex, GXColor spine_col, u8 brightness, bool reflection);
+
+// Interactive 360-degree 3D Case Inspect (Full Back+Spine+Front wrap + sliding spinning Mini-Disc!)
+void gfx_draw_3d_case_inspect(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 rot_x_deg, f32 scale,
+                              GXTexObj *front_tex, GXTexObj *full_tex, GXTexObj *disc_tex,
+                              f32 disc_slide, f32 disc_spin_deg, GXColor spine_col);
+
+void gfx_swizzle_i8(const u8 *src, int src_stride, int width, int height, u8 *dst);
+
+#endif

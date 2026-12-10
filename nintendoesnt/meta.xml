@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+  <name>Nintendoesn't</name>
+  <coder>AveyCole (Fork of FIX94/Nintendont)</coder>
+  <version>2.0.0</version>
+  <release_date>20261210000000</release_date>
+  <short_description>3D Cover Flow &amp; Per-Game Fork of Nintendont</short_description>
+  <long_description>Nintendoesn't — A 60 FPS 3D Cover Flow frontend &amp; CRT-tuned fork of FIX94/Nintendont!
+
+Features:
+- True 60 FPS 3D Cover Flow shelf with glossy reflections (4:3 CRT &amp; widescreen ready)
+- 360-degree Interactive 3D Case Inspect with GameTDB Full Wrap Box Art &amp; Sliding Spinning Mini-Disc
+- Wiimote IR Motion Pointer + Accelerometer Case Spin + A-Z Quick-Jump Bar
+- Per-Game Settings Profiles (Video Mode, Sharp CRT Deflicker OFF, Width, GC BIOS Intro, Native Control, MemCard, Cheats)
+- Automatic Multi-Disc Grouping with Disc 1 / Disc 2 Picker
+- Favorites, Recently Played, 2-Disc, &amp; Save Filters
+- Memory Card Save Badges &amp; 1-Button SD Backups
+- Synthesized 48 kHz GameCube Menu SFX &amp; Ambient Pad</long_description>
+  <no_ios_reload/>
+  <ahb_access/>
+</app>
