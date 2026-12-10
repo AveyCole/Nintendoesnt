@@ -4,18 +4,17 @@
   <coder>AveyCole (Fork of FIX94/Nintendont)</coder>
   <version>2.0.0</version>
   <release_date>20261210000000</release_date>
-  <short_description>3D Cover Flow &amp; Per-Game Fork of Nintendont</short_description>
-  <long_description>Nintendoesn't — A 60 FPS 3D Cover Flow frontend &amp; CRT-tuned fork of FIX94/Nintendont!
-
-Features:
-- True 60 FPS 3D Cover Flow shelf with glossy reflections (4:3 CRT &amp; widescreen ready)
-- 360-degree Interactive 3D Case Inspect with GameTDB Full Wrap Box Art &amp; Sliding Spinning Mini-Disc
+  <short_description>An improved fork of Nintendon't</short_description>
+  <long_description>An improved fork of Nintendon't with:
+- 60 FPS 3D Cover Flow shelf with glossy reflections (4:3 CRT friendly)
+- 360-degree Interactive 3D Case Inspect (Full Back/Spine/Front art + sliding spinning Mini-Disc)
 - Wiimote IR Motion Pointer + Accelerometer Case Spin + A-Z Quick-Jump Bar
-- Per-Game Settings Profiles (Video Mode, Sharp CRT Deflicker OFF, Width, GC BIOS Intro, Native Control, MemCard, Cheats)
+- Per-Game Settings Profiles (Video Mode, CRT Sharp Deflicker OFF, Width, GC BIOS Intro, Native Control, MemCard, Cheats)
 - Automatic Multi-Disc Grouping with Disc 1 / Disc 2 Picker
 - Favorites, Recently Played, 2-Disc, &amp; Save Filters
-- Memory Card Save Badges &amp; 1-Button SD Backups
-- Synthesized 48 kHz GameCube Menu SFX &amp; Ambient Pad</long_description>
+- Memory Card Save Badges, Instant Silent MemCard Pre-Creation, &amp; 1-Button SD Backups
+- Built-in GameTDB Wi-Fi Cover Downloader &amp; 48 kHz GameCube Menu Audio
+- 100% Standalone Single-DOL Replacement (no separate Nintendont install required)</long_description>
   <no_ios_reload/>
   <ahb_access/>
 </app>
