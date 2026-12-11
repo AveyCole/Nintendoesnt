@@ -16,19 +16,21 @@
 #include <string.h>
 
 /* =========================================================================
- * OG Wii System Menu Palette Constants
+ * GameCube IPL BIOS Palette Constants (2001 Indigo / Lavender / Ice-Cyan)
  * ========================================================================= */
-#define WII_TEXT_DARK   RGBA(42, 54, 68, 255)
-#define WII_TEXT_MUTED  RGBA(96, 114, 134, 255)
-#define WII_CYAN        RGBA(0, 168, 232, 255)
-#define WII_CYAN_DEEP   RGBA(0, 120, 184, 255)
-#define WII_GREEN_OK    RGBA(18, 152, 92, 255)
-#define WII_AMBER       RGBA(214, 132, 0, 255)
-#define WII_RED_ERR     RGBA(206, 48, 56, 255)
-#define WII_WHITE       RGBA(255, 255, 255, 255)
+#define IPL_WHITE      RGBA(244, 245, 255, 255)
+#define IPL_SILVER     RGBA(198, 204, 232, 255)
+#define IPL_MUTED      RGBA(146, 152, 196, 235)
+#define IPL_LAVENDER   RGBA(186, 174, 255, 255)
+#define IPL_INDIGO_HI  RGBA(120, 98, 248, 255)
+#define IPL_INDIGO_LO  RGBA(66, 48, 172, 255)
+#define IPL_CYAN       RGBA(126, 228, 255, 255)
+#define IPL_GREEN      RGBA(126, 245, 182, 255)
+#define IPL_AMBER      RGBA(255, 214, 102, 255)
+#define IPL_RED        RGBA(255, 118, 126, 255)
 
 typedef enum {
-    SCR_COVERFLOW = 0,
+    SCR_MAIN = 0,
     SCR_INSPECT,
     SCR_GAME_OPTS,
     SCR_SETTINGS,
@@ -36,6 +38,11 @@ typedef enum {
     SCR_ONLINE,
     SCR_TEXT_EDIT
 } AppScreen;
+
+typedef enum {
+    VIEW_IPL_RING = 0, /* Spinning 3D GameCube + Orbiting 3D Game Ring */
+    VIEW_IPL_FLOW = 1  /* Minimalist GameCube IPL 3D Cover Flow */
+} ViewMode;
 
 typedef enum {
     FILT_ALL = 0,
@@ -48,10 +55,8 @@ typedef enum {
 } FilterMode;
 
 static const char *FILT_LABELS[FILT_COUNT] = {
-    "ALL", "*FAV", "REC", "2-DC", "BBA", "SAVE"
+    "ALL", "*FAV", "RECENT", "2-DISC", "BBA", "SAVES"
 };
-
-static const char AZ_CHARS[28] = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 typedef enum {
     EDIT_NONE = 0,
@@ -183,18 +188,112 @@ static void rebuild_filter_view(const GameLibrary *lib, FilterMode fm, int *sel_
     *cur_scroll = (f32)(*sel_vidx);
 }
 
-static void draw_coverflow_3d(const GameLibrary *lib, f32 cur_scroll, u32 frame) {
+/* =========================================================================
+ * VIEW 1 (DEFAULT): GAMECUBE IPL SPINNING CUBE + 3D ORBITING RING
+ * ========================================================================= */
+typedef struct {
+    int vi;
+    f32 x, y, z, rot_y, scale;
+    int bright;
+} RingItem;
+
+static void draw_ipl_orbit_ring(const GameLibrary *lib, f32 cur_scroll, u32 frame,
+                                f32 cube_ry, f32 cube_rx) {
+    const f32 CUBE_Z = -6.05f;
+    const f32 CUBE_Y =  0.34f;
+    const f32 RING_RX = 2.65f;
+    const f32 RING_RZ = 2.15f;
+    const f32 ANGLE_STEP = 0.56f; /* ~32 deg spacing around orbital ring */
+
+    RingItem items[15];
+    int count = 0;
+
+    if (s_view_cnt > 0) {
+        int center = (int)(cur_scroll + 0.5f);
+        if (center < 0) center = 0;
+        if (center >= s_view_cnt) center = s_view_cnt - 1;
+
+        for (int off = -5; off <= 5; off++) {
+            int vi = center + off;
+            if (vi < 0 || vi >= s_view_cnt) continue;
+            f32 d = (f32)vi - cur_scroll;
+            f32 ang = d * ANGLE_STEP;
+            if (fabsf(ang) > 2.95f) continue;
+
+            f32 rx = sinf(ang) * RING_RX;
+            f32 rz = CUBE_Z + cosf(ang) * RING_RZ;
+            f32 ry = 0.08f + (1.0f - cosf(ang)) * 0.14f;
+            if (fabsf(d) < 0.35f) {
+                ry += sinf((f32)frame * 0.05f) * 0.03f * (1.0f - fabsf(d) / 0.35f);
+            }
+
+            /* Front cover faces viewer; orbiting covers curve along the ring */
+            f32 rot_y = -ang * (180.0f / 3.14159265f) * 0.72f;
+            f32 depth_t = (cosf(ang) + 1.0f) * 0.5f; /* 1.0 = front, 0.0 = back */
+            f32 sc = 0.64f + depth_t * 0.34f;
+            int br = 96 + (int)(depth_t * 159.0f);
+            if (br > 255) br = 255;
+
+            items[count].vi     = vi;
+            items[count].x      = rx;
+            items[count].y      = ry;
+            items[count].z      = rz;
+            items[count].rot_y  = rot_y;
+            items[count].scale  = sc;
+            items[count].bright = br;
+            count++;
+        }
+
+        /* Sort ring items strictly back-to-front by Z */
+        for (int i = 0; i < count - 1; i++) {
+            for (int j = i + 1; j < count; j++) {
+                if (items[i].z > items[j].z) {
+                    RingItem tmp = items[i]; items[i] = items[j]; items[j] = tmp;
+                }
+            }
+        }
+    }
+
+    /* 1. Draw rear half of the orbiting game ring (behind the spinning GameCube!) */
+    int idx = 0;
+    while (idx < count && items[idx].z < CUBE_Z) {
+        const GameEntry *g = &lib->items[s_view_idx[items[idx].vi]];
+        GXTexObj *tex = covers_get_tex(g, frame);
+        GXColor spine = (g->bba_mode > 0) ? RGBA(52, 168, 240, 255) : RGBA(98, 80, 206, 255);
+        gfx_draw_3d_case(items[idx].x, items[idx].y, items[idx].z,
+                         items[idx].rot_y, items[idx].scale, tex, spine, (u8)items[idx].bright, true);
+        idx++;
+    }
+
+    /* 2. Draw the Iconic Spinning 3D Translucent Indigo GameCube right in the center! */
+    f32 bob = sinf((f32)frame * 0.032f) * 0.055f;
+    gfx_draw_ipl_cube(0.0f, CUBE_Y + bob, CUBE_Z, cube_ry, cube_rx, 1.08f, 235);
+
+    /* 3. Draw front half of the orbiting game ring (sweeping in front of the GameCube!) */
+    while (idx < count) {
+        const GameEntry *g = &lib->items[s_view_idx[items[idx].vi]];
+        GXTexObj *tex = covers_get_tex(g, frame);
+        GXColor spine = (g->bba_mode > 0) ? RGBA(52, 168, 240, 255) : RGBA(112, 92, 232, 255);
+        gfx_draw_3d_case(items[idx].x, items[idx].y, items[idx].z,
+                         items[idx].rot_y, items[idx].scale, tex, spine, (u8)items[idx].bright, true);
+        idx++;
+    }
+}
+
+/* =========================================================================
+ * VIEW 2 (TOGGLE): MINIMALIST GAMECUBE IPL 3D COVER FLOW
+ * ========================================================================= */
+static void draw_ipl_coverflow(const GameLibrary *lib, f32 cur_scroll, u32 frame,
+                               f32 cube_ry, f32 cube_rx) {
+    /* Subtle miniature spinning GameCube floating in the cosmic background above the shelf */
+    gfx_draw_ipl_cube(0.0f, 1.38f + sinf((f32)frame * 0.035f) * 0.03f, -7.2f,
+                      cube_ry, cube_rx, 0.42f, 165);
+
     if (s_view_cnt <= 0) return;
 
     int center = (int)(cur_scroll + 0.5f);
     if (center < 0) center = 0;
     if (center >= s_view_cnt) center = s_view_cnt - 1;
-
-    /* Subtle Wii Cyan spotlight glow under active 3D box on the silver gallery floor */
-    f32 pulse = 0.78f + 0.22f * sinf((f32)frame * 0.06f);
-    gfx_wii_rounded_rect(236, 300, 168, 12, 6,
-                         RGBA(0, 182, 240, (u8)(58 * pulse)),
-                         RGBA(0, 168, 232, 0));
 
     const int HALF_SPAN = 5;
     for (int dist = HALF_SPAN; dist >= 0; dist--) {
@@ -210,31 +309,29 @@ static void draw_coverflow_3d(const GameLibrary *lib, f32 cur_scroll, u32 frame)
             if (ad < 1.0f) {
                 f32 t = ad;
                 x     = d * 1.56f;
-                z     = -4.45f - t * 1.35f;
-                rot_y = -d * 52.0f;
-                scale = 1.02f - t * 0.12f;
+                z     = -4.55f - t * 1.35f;
+                rot_y = -d * 50.0f;
+                scale = 1.00f - t * 0.12f;
             } else {
                 f32 sign = (d > 0.0f) ? 1.0f : -1.0f;
                 x     = sign * (1.56f + (ad - 1.0f) * 0.66f);
-                z     = -5.80f - (ad - 1.0f) * 0.24f;
-                rot_y = -sign * 56.0f;
-                scale = 0.90f - (ad - 1.0f) * 0.03f;
+                z     = -5.90f - (ad - 1.0f) * 0.24f;
+                rot_y = -sign * 54.0f;
+                scale = 0.88f - (ad - 1.0f) * 0.03f;
             }
 
-            f32 y = 0.14f;
+            f32 y = 0.06f;
             if (ad < 0.35f) {
                 y += sinf((f32)frame * 0.045f) * 0.025f * (1.0f - ad / 0.35f);
             }
 
-            int bright = 255 - (int)(ad * 24.0f);
-            if (bright < 135) bright = 135;
+            int bright = 255 - (int)(ad * 28.0f);
+            if (bright < 110) bright = 110;
             if (bright > 255) bright = 255;
 
             const GameEntry *g = &lib->items[s_view_idx[vi]];
             GXTexObj *tex = covers_get_tex(g, frame);
-            GXColor spine = (g->bba_mode > 0)
-                ? RGBA(0, 152, 218, 255)
-                : ((g->fmt == FMT_DISC) ? RGBA(96, 134, 188, 255) : RGBA(112, 128, 150, 255));
+            GXColor spine = (g->bba_mode > 0) ? RGBA(52, 168, 240, 255) : RGBA(104, 86, 218, 255);
 
             gfx_draw_3d_case(x, y, z, rot_y, scale, tex, spine, (u8)bright, true);
         }
@@ -306,14 +403,14 @@ static void launch_game_now(const NIN_CFG *global_cfg, const AppPrefs *prefs,
     profiles_record_launch(lib, lib_idx);
     sound_play(SFX_LAUNCH);
 
-    /* Crisp 2-frame OG Wii glossy launch banner */
+    /* Crisp 2-frame GameCube IPL launch transition */
     for (int f = 0; f < 2; f++) {
         gfx_begin_frame();
-        gfx_wii_backdrop();
-        gfx_wii_panel(92, 162, 456, 152, 16.0f);
-        gfx_wii_rounded_rect(94, 164, 452, 34, 14.0f, WII_CYAN, WII_CYAN_DEEP);
-        gfx_text_center(320, 175, 1.35f, WII_WHITE, "STARTING GAMECUBE DISC...");
-        gfx_text_wii_clipped(116, 214, 408, 1.35f, WII_TEXT_DARK, g->name);
+        gfx_ipl_backdrop((u32)f * 20);
+        gfx_draw_ipl_cube(0.0f, 0.25f, -5.2f, 35.0f + f * 18.0f, 22.0f, 0.95f, 220);
+        gfx_ipl_panel(92, 176, 456, 134, 12.0f);
+        gfx_text_center(320, 194, 1.4f, IPL_LAVENDER, "BOOTING GAMECUBE DISC...");
+        gfx_text_clipped(116, 232, 408, 1.3f, IPL_WHITE, g->name);
 
         char sub[112];
         snprintf(sub, sizeof(sub), "%s%s%s%s",
@@ -321,8 +418,7 @@ static void launch_game_now(const NIN_CFG *global_cfg, const AppPrefs *prefs,
                  (relay_badge && relay_badge[0]) ? relay_badge : (g->has_profile ? "Per-Game Profile" : "Direct Autoboot"),
                  (merged.Config & NIN_CFG_BBA_EMU) ? " + BBA" : "",
                  (merged.Config & NIN_CFG_CHEATS)  ? " + Cheats" : "");
-        gfx_text_wii_center(320, 254, 1.0f, WII_CYAN_DEEP, sub);
-        gfx_text_wii_center(320, 282, 0.95f, WII_TEXT_MUTED, "Hold [R+Z+B+Down] in-game to return");
+        gfx_text_center(320, 266, 0.98f, IPL_CYAN, sub);
         gfx_end_frame();
     }
 
@@ -330,7 +426,6 @@ static void launch_game_now(const NIN_CFG *global_cfg, const AppPrefs *prefs,
                              false, lib, err_msg, err_sz);
 }
 
-/* Helper: find BBA games indices in library */
 static int collect_bba_games(const GameLibrary *lib, int *out_idx, int max_out) {
     int n = 0;
     for (int i = 0; i < lib->count && n < max_out; i++) {
@@ -349,7 +444,6 @@ static void random_room_code(char out[5], u32 seed) {
     out[4] = '\0';
 }
 
-/* OG Wii On-Screen Keyboard layout (4 rows x 10 cols = 40 keys) */
 static const char *KB_KEYS[40] = {
     "1","2","3","4","5","6","7","8","9","0",
     "Q","W","E","R","T","Y","U","I","O","P",
@@ -382,8 +476,9 @@ void ui_run(void) {
 
     covers_init();
 
-    AppScreen screen = SCR_COVERFLOW;
+    AppScreen screen = SCR_MAIN;
     AppScreen edit_return_scr = SCR_ONLINE;
+    ViewMode  vmode  = (prefs.view_mode == VIEW_IPL_FLOW) ? VIEW_IPL_FLOW : VIEW_IPL_RING;
     FilterMode filt  = FILT_ALL;
     int sel_vidx     = 0;
     f32 cur_scroll   = 0.0f;
@@ -393,17 +488,24 @@ void ui_run(void) {
     int gopt_row     = 0;
     int disc_sel     = 0;
 
+    /* GameCube IPL spinning cube physics */
+    f32 cube_ry      = 28.0f;
+    f32 cube_rx      = 22.0f;
+    f32 cube_vel_y   = 0.0f;
+    char az_pop_ch   = '\0';
+    int  az_pop_fr   = 0;
+
     /* Online / BBA Hub state */
     int  bba_list[32];
     int  bba_cnt      = collect_bba_games(lib, bba_list, 32);
     int  online_game  = 0;
-    int  online_row   = 0;   /* 0=Game, 1=Relay, 2=RoomCode, 3=Slot/Nick, 4=Actions, 5..8=Rooms */
-    int  online_act   = 0;   /* 0=Launch Relay, 1=Refresh Lobby, 2=Local BBA */
-    int  online_slot  = 1;   /* 1=HOST (10.13.37.1), 2..4=GUEST */
+    int  online_row   = 0;
+    int  online_act   = 0;
+    int  online_slot  = 1;
     char room_code[8] = "KART";
     bool online_auto_refreshed = false;
 
-    /* On-screen Wii Keyboard state */
+    /* On-screen Keyboard state */
     TextEditTarget edit_target = EDIT_NONE;
     char edit_buf[64] = "";
     int  edit_max     = 32;
@@ -444,6 +546,15 @@ void ui_run(void) {
         if (in.home) break;
         frame++;
         if (toast_frames > 0) toast_frames--;
+        if (az_pop_fr > 0) az_pop_fr--;
+
+        /* Smooth kinetic GameCube IPL cube rotation */
+        cube_ry += 0.55f + cube_vel_y;
+        cube_vel_y *= 0.88f;
+        if (fabsf(cube_vel_y) < 0.02f) cube_vel_y = 0.0f;
+        if (cube_ry >= 360.0f) cube_ry -= 360.0f;
+        if (cube_ry < 0.0f)    cube_ry += 360.0f;
+        cube_rx = 20.0f + sinf((f32)frame * 0.018f) * 6.0f;
 
         CoverDlStatus dl;
         covers_get_dl_status(&dl);
@@ -451,72 +562,43 @@ void ui_run(void) {
         online_get_status(&ost);
 
         /* ============================================================== */
-        /* 1. MAIN 3D COVER FLOW SHELF (OG WII SYSTEM MENU AESTHETIC)     */
+        /* 1. MAIN GAMECUBE IPL SCREEN (ORBITING RING / MINIMAL IPL FLOW) */
         /* ============================================================== */
-        if (screen == SCR_COVERFLOW) {
+        if (screen == SCR_MAIN) {
             int prev_sel = sel_vidx;
             bool consumed_a = false;
 
             f32 tx = SAFE_X, ty = SAFE_Y, tw = SAFE_W;
 
-            /* Top Filter Pills (6 OG Wii rounded tabs) */
-            f32 fx0 = tx + 168.0f;
-            f32 fw  = 49.0f;
+            /* Top-Right subtle clickable IPL chips: [FILTER] and [VIEW] */
+            f32 chip_view_x = tx + tw - 118.0f;
+            f32 chip_filt_x = chip_view_x - 98.0f;
             if (in.ir_valid && in.a) {
-                for (int i = 0; i < FILT_COUNT; i++) {
-                    if (pt_in(in.ir_x, in.ir_y, fx0 + (f32)i * (fw + 3.0f), ty + 2, fw, 24)) {
-                        filt = (FilterMode)i;
-                        rebuild_filter_view(lib, filt, &sel_vidx, &cur_scroll);
-                        sound_play(SFX_SELECT);
-                        consumed_a = true;
-                        break;
-                    }
-                }
-            }
-
-            /* A-Z Quick-Jump Bar click */
-            f32 az_y = ty + 32.0f;
-            f32 az_cw = tw / 27.0f;
-            if (in.ir_valid && in.a && !consumed_a && pt_in(in.ir_x, in.ir_y, tx, az_y - 2, tw, 22)) {
-                int cidx = (int)((in.ir_x - tx) / az_cw);
-                if (cidx >= 0 && cidx < 27 && s_view_cnt > 0) {
-                    char target_ch = AZ_CHARS[cidx];
-                    for (int i = 0; i < s_view_cnt; i++) {
-                        char gl = games_first_letter(lib->items[s_view_idx[i]].name);
-                        if (gl >= target_ch) { sel_vidx = i; break; }
-                    }
-                    sound_play(SFX_SLIDE);
-                    consumed_a = true;
-                }
-            }
-
-            /* Wiimote IR edge-glide scrolling */
-            if (in.ir_valid && in.ir_y > 86.0f && in.ir_y < 334.0f && s_view_cnt > 1) {
-                if (in.ir_x < 108.0f && (frame % 7) == 0 && sel_vidx > 0) sel_vidx--;
-                else if (in.ir_x > SCREEN_W - 108.0f && (frame % 7) == 0 && sel_vidx < s_view_cnt - 1) sel_vidx++;
-            }
-
-            /* Bottom 6 OG Wii Quick Action Pills */
-            f32 by = SAFE_Y + SAFE_H - 100.0f;
-            f32 pill_y = by + 48.0f;
-            f32 pill_w = (tw - 20.0f - 25.0f) / 6.0f;
-            if (in.ir_valid && in.a && !consumed_a && pt_in(in.ir_x, in.ir_y, tx + 10, pill_y - 2, tw - 20, 26)) {
-                int p = (int)((in.ir_x - (tx + 10)) / (pill_w + 5.0f));
-                if (p == 0 && s_view_cnt > 0) {
-                    const GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
-                    if (g->has_disc2) { disc_sel = 0; screen = SCR_DISC_PICK; sound_play(SFX_SELECT); }
-                    else launch_game_now(&ncfg, &prefs, lib, s_view_idx[sel_vidx], NULL, false, false, NULL, err_msg, sizeof(err_msg));
-                    consumed_a = true;
-                } else if (p == 1 && s_view_cnt > 0) {
-                    const GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
-                    covers_request_inspect(g);
-                    insp_rot_y = 0.0f; insp_target_y = 180.0f; insp_rot_x = 4.0f;
-                    insp_disc_out = 0.0f; insp_disc_show = true;
+                if (pt_in(in.ir_x, in.ir_y, chip_view_x, ty, 118, 22)) {
+                    vmode = (vmode == VIEW_IPL_RING) ? VIEW_IPL_FLOW : VIEW_IPL_RING;
+                    prefs.view_mode = (int)vmode;
+                    prefs_save(&prefs);
+                    cube_vel_y = 9.0f;
                     sound_play(SFX_FLIP);
-                    screen = SCR_INSPECT;
+                    snprintf(toast_msg, sizeof(toast_msg), "View: %s",
+                             (vmode == VIEW_IPL_RING) ? "GameCube IPL Orbit Ring" : "GameCube IPL Cover Flow");
+                    toast_frames = 85;
                     consumed_a = true;
-                } else if (p == 2) {
-                    /* ONLINE / BBA HUB */
+                } else if (pt_in(in.ir_x, in.ir_y, chip_filt_x, ty, 92, 22)) {
+                    filt = (FilterMode)((filt + 1) % FILT_COUNT);
+                    rebuild_filter_view(lib, filt, &sel_vidx, &cur_scroll);
+                    cube_vel_y = -6.0f;
+                    sound_play(SFX_SELECT);
+                    snprintf(toast_msg, sizeof(toast_msg), "Filter: %s (%d)", FILT_LABELS[filt], s_view_cnt);
+                    toast_frames = 80;
+                    consumed_a = true;
+                }
+            }
+
+            /* In IPL Ring mode: 4-way IPL orbital navigation buttons around the cube are also IR-clickable! */
+            if (vmode == VIEW_IPL_RING && in.ir_valid && in.a && !consumed_a) {
+                /* Left: ONLINE */
+                if (pt_in(in.ir_x, in.ir_y, tx, 186, 86, 26)) {
                     bba_cnt = collect_bba_games(lib, bba_list, 32);
                     if (s_view_cnt > 0 && lib->items[s_view_idx[sel_vidx]].bba_mode > 0) {
                         for (int k = 0; k < bba_cnt; k++) {
@@ -527,26 +609,26 @@ void ui_run(void) {
                     if (!online_auto_refreshed) { online_req_refresh(&prefs); online_auto_refreshed = true; }
                     sound_play(SFX_SELECT);
                     screen = SCR_ONLINE;
-                    consumed_a = true;
-                } else if (p == 3 && s_view_cnt > 0) {
-                    profiles_toggle_favorite(lib, s_view_idx[sel_vidx]);
-                    sound_play(SFX_FAV);
-                    snprintf(toast_msg, sizeof(toast_msg), "%s Favorites",
-                             lib->items[s_view_idx[sel_vidx]].is_favorite ? "Added to *" : "Removed from *");
-                    toast_frames = 90;
-                    if (filt == FILT_FAV) rebuild_filter_view(lib, filt, &sel_vidx, &cur_scroll);
-                    consumed_a = true;
-                } else if (p == 4 && s_view_cnt > 0) {
-                    profiles_load(lib->items[s_view_idx[sel_vidx]].id, &edit_prof);
-                    gopt_row = 0;
-                    sound_play(SFX_SELECT);
-                    screen = SCR_GAME_OPTS;
-                    consumed_a = true;
-                } else if (p == 5) {
-                    set_row = 0;
-                    sound_play(SFX_SELECT);
-                    screen = SCR_SETTINGS;
-                    consumed_a = true;
+                    continue;
+                }
+                /* Right: 3D INSPECT */
+                if (pt_in(in.ir_x, in.ir_y, tx + tw - 86, 186, 86, 26) && s_view_cnt > 0) {
+                    const GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
+                    covers_request_inspect(g);
+                    insp_rot_y = 0.0f; insp_target_y = 180.0f; insp_rot_x = 4.0f;
+                    insp_disc_out = 0.0f; insp_disc_show = true;
+                    sound_play(SFX_FLIP);
+                    screen = SCR_INSPECT;
+                    continue;
+                }
+            }
+
+            /* Wiimote IR edge-glide orbit scrolling */
+            if (in.ir_valid && in.ir_y > 70.0f && in.ir_y < 360.0f && s_view_cnt > 1) {
+                if (in.ir_x < 96.0f && (frame % 7) == 0 && sel_vidx > 0) {
+                    sel_vidx--;
+                } else if (in.ir_x > SCREEN_W - 96.0f && (frame % 7) == 0 && sel_vidx < s_view_cnt - 1) {
+                    sel_vidx++;
                 }
             }
 
@@ -566,7 +648,7 @@ void ui_run(void) {
                 hold_frames = 0;
             }
 
-            /* D-Pad Up / Down = A-Z Letter Jump */
+            /* D-Pad Up / Down = A-Z Letter Jump with floating GameCube IPL letter callout! */
             if (in.up_down && s_view_cnt > 1) {
                 char cur_l = games_first_letter(lib->items[s_view_idx[sel_vidx]].name);
                 for (int i = sel_vidx - 1; i >= 0; i--) {
@@ -574,6 +656,8 @@ void ui_run(void) {
                         char prev_l = games_first_letter(lib->items[s_view_idx[i]].name);
                         while (i > 0 && games_first_letter(lib->items[s_view_idx[i - 1]].name) == prev_l) i--;
                         sel_vidx = i;
+                        az_pop_ch = prev_l;
+                        az_pop_fr = 55;
                         break;
                     }
                 }
@@ -582,6 +666,8 @@ void ui_run(void) {
                 for (int i = sel_vidx + 1; i < s_view_cnt; i++) {
                     if (games_first_letter(lib->items[s_view_idx[i]].name) != cur_l) {
                         sel_vidx = i;
+                        az_pop_ch = games_first_letter(lib->items[s_view_idx[i]].name);
+                        az_pop_fr = 55;
                         break;
                     }
                 }
@@ -596,11 +682,15 @@ void ui_run(void) {
                 screen = SCR_INSPECT;
                 continue;
             } else if (in.minus) {
-                filt = (FilterMode)((filt + 1) % FILT_COUNT);
-                rebuild_filter_view(lib, filt, &sel_vidx, &cur_scroll);
-                sound_play(SFX_SELECT);
-                snprintf(toast_msg, sizeof(toast_msg), "Filter: %s (%d)", FILT_LABELS[filt], s_view_cnt);
-                toast_frames = 80;
+                /* [-] / GC [L] = Toggle View: GameCube IPL Orbit Ring <-> IPL Cover Flow! */
+                vmode = (vmode == VIEW_IPL_RING) ? VIEW_IPL_FLOW : VIEW_IPL_RING;
+                prefs.view_mode = (int)vmode;
+                prefs_save(&prefs);
+                cube_vel_y = 9.0f;
+                sound_play(SFX_FLIP);
+                snprintf(toast_msg, sizeof(toast_msg), "View: %s",
+                         (vmode == VIEW_IPL_RING) ? "GameCube IPL Orbit Ring" : "GameCube IPL Cover Flow");
+                toast_frames = 85;
             } else if (in.one && s_view_cnt > 0) {
                 profiles_load(lib->items[s_view_idx[sel_vidx]].id, &edit_prof);
                 gopt_row = 0;
@@ -608,7 +698,6 @@ void ui_run(void) {
                 screen = SCR_GAME_OPTS;
                 continue;
             } else if (in.two) {
-                /* [2] / [Y] = Open Nintendoesn't Online / BBA Multiplayer Hub! */
                 bba_cnt = collect_bba_games(lib, bba_list, 32);
                 if (s_view_cnt > 0 && lib->items[s_view_idx[sel_vidx]].bba_mode > 0) {
                     for (int k = 0; k < bba_cnt; k++) {
@@ -637,122 +726,110 @@ void ui_run(void) {
                 }
             }
 
-            if (sel_vidx != prev_sel) sound_play(SFX_SLIDE);
+            if (sel_vidx != prev_sel) {
+                sound_play(SFX_SLIDE);
+                cube_vel_y += (sel_vidx > prev_sel) ? 5.2f : -5.2f;
+                if (cube_vel_y > 12.0f)  cube_vel_y = 12.0f;
+                if (cube_vel_y < -12.0f) cube_vel_y = -12.0f;
+            }
 
             cur_scroll += ((f32)sel_vidx - cur_scroll) * 0.22f;
             if (fabsf((f32)sel_vidx - cur_scroll) < 0.005f) cur_scroll = (f32)sel_vidx;
             if (s_view_cnt > 0) covers_update_focus(lib, s_view_idx, s_view_cnt, sel_vidx);
 
-            /* RENDER OG WII COVER FLOW FRAME */
+            /* ============================================================ */
+            /* RENDER GAMECUBE IPL SCENE                                    */
+            /* ============================================================ */
             gfx_begin_frame();
-            gfx_wii_backdrop();
-            draw_coverflow_3d(lib, cur_scroll, frame);
+            gfx_ipl_backdrop(frame);
 
-            /* Top OG Wii Brand Pill */
-            gfx_wii_button(tx, ty, 162, 28, 12.0f, false, false, false);
-            gfx_wii_circle_badge(tx + 12, ty + 14, 4.5f, WII_CYAN, WII_CYAN_DEEP);
-            gfx_text_wii(tx + 22, ty + 10, 1.05f, WII_TEXT_DARK, "NINTENDOESN'T");
-            gfx_text_wii(tx + 135, ty + 10, 0.95f, WII_CYAN_DEEP, "v3");
-
-            /* Top Rounded Wii Filter Pills */
-            for (int i = 0; i < FILT_COUNT; i++) {
-                f32 bx = fx0 + (f32)i * (fw + 3.0f);
-                bool active = (i == (int)filt);
-                bool hov = in.ir_valid && pt_in(in.ir_x, in.ir_y, bx, ty + 2, fw, 24);
-                gfx_wii_button(bx, ty + 2, fw, 24, 10.0f, active, hov, active && (i == FILT_BBA));
-                gfx_text_wii_center(bx + fw * 0.5f, ty + 10, 0.95f,
-                                    (active && i == FILT_BBA) ? WII_WHITE : (active ? WII_CYAN_DEEP : WII_TEXT_DARK),
-                                    FILT_LABELS[i]);
+            if (vmode == VIEW_IPL_RING) {
+                draw_ipl_orbit_ring(lib, cur_scroll, frame, cube_ry, cube_rx);
+            } else {
+                draw_ipl_coverflow(lib, cur_scroll, frame, cube_ry, cube_rx);
             }
 
-            /* Top Right Counter Pill */
-            char cnt_s[24];
-            snprintf(cnt_s, sizeof(cnt_s), "%02d/%02d", (s_view_cnt > 0) ? (sel_vidx + 1) : 0, s_view_cnt);
-            gfx_wii_button(tx + tw - 66, ty + 2, 66, 24, 10.0f, false, false, false);
-            gfx_text_wii_center(tx + tw - 33, ty + 10, 0.95f, WII_TEXT_MUTED, cnt_s);
+            /* Ultra-clean minimalist IPL Top Bar (ZERO USB Loader GX clutter!) */
+            gfx_text_shadow(tx, ty + 4, 1.25f, IPL_LAVENDER, "NINTENDOESN'T");
+            char cnt_s[28];
+            snprintf(cnt_s, sizeof(cnt_s), "%02d / %02d", (s_view_cnt > 0) ? (sel_vidx + 1) : 0, s_view_cnt);
+            gfx_text_shadow(tx + 142, ty + 6, 1.0f, IPL_MUTED, cnt_s);
 
-            /* Frosted White Wii A-Z Quick-Jump Strip */
-            gfx_wii_rounded_rect(tx, az_y, tw, 18, 9.0f, RGBA(255, 255, 255, 235), RGBA(232, 239, 247, 235));
-            gfx_wii_rounded_outline(tx, az_y, tw, 18, 9.0f, 1.2f, RGBA(175, 192, 210, 235));
-            char cur_letter = (s_view_cnt > 0) ? games_first_letter(lib->items[s_view_idx[sel_vidx]].name) : '\0';
-            for (int i = 0; i < 27; i++) {
-                f32 lx = tx + (f32)i * az_cw;
-                char chs[2] = { AZ_CHARS[i], '\0' };
-                bool is_cur = (AZ_CHARS[i] == cur_letter);
-                bool hov = in.ir_valid && pt_in(in.ir_x, in.ir_y, lx, az_y, az_cw, 18);
-                if (is_cur || hov) {
-                    gfx_wii_rounded_rect(lx + 1, az_y + 1, az_cw - 2, 16, 6.0f,
-                                         is_cur ? WII_CYAN : RGBA(185, 232, 252, 245),
-                                         is_cur ? WII_CYAN_DEEP : RGBA(148, 216, 248, 245));
-                }
-                gfx_text_center(lx + az_cw * 0.5f, az_y + 5, 1.0f,
-                                is_cur ? WII_WHITE : WII_TEXT_DARK, chs);
+            /* Subtle top-right Filter & View chips */
+            bool hov_filt = in.ir_valid && pt_in(in.ir_x, in.ir_y, chip_filt_x, ty, 92, 22);
+            bool hov_view = in.ir_valid && pt_in(in.ir_x, in.ir_y, chip_view_x, ty, 118, 22);
+            gfx_ipl_button(chip_filt_x, ty, 92, 22, 8.0f, filt != FILT_ALL, hov_filt, false);
+            char flbl[20];
+            snprintf(flbl, sizeof(flbl), "FILT:%s", FILT_LABELS[filt]);
+            gfx_text_center(chip_filt_x + 46, ty + 7, 0.88f, (filt != FILT_ALL) ? IPL_CYAN : IPL_SILVER, flbl);
+
+            gfx_ipl_button(chip_view_x, ty, 118, 22, 8.0f, false, hov_view, false);
+            gfx_text_center(chip_view_x + 59, ty + 7, 0.88f, IPL_LAVENDER,
+                            (vmode == VIEW_IPL_RING) ? "[-] IPL RING" : "[-] IPL FLOW");
+
+            /* Floating IPL A-Z Letter Callout (appears briefly on Up/Down jump!) */
+            if (az_pop_fr > 0 && az_pop_ch != '\0') {
+                char lpop[8];
+                snprintf(lpop, sizeof(lpop), "[ %c ]", az_pop_ch);
+                gfx_ipl_panel(286, 60, 68, 34, 10.0f);
+                gfx_text_center(320, 71, 1.45f, IPL_CYAN, lpop);
             }
 
-            /* Status / Cover DL / Error / Toast Pill */
+            /* Optional subtle IPL Orbit side labels in Ring Mode */
+            if (vmode == VIEW_IPL_RING) {
+                bool hov_onl = in.ir_valid && pt_in(in.ir_x, in.ir_y, tx, 186, 86, 26);
+                bool hov_3d  = in.ir_valid && pt_in(in.ir_x, in.ir_y, tx + tw - 86, 186, 86, 26);
+                gfx_ipl_button(tx, 186, 86, 26, 9.0f, false, hov_onl, false);
+                gfx_text_center(tx + 43, 195, 0.88f, IPL_CYAN, "[2] ONLINE");
+                gfx_ipl_button(tx + tw - 86, 186, 86, 26, 9.0f, false, hov_3d, false);
+                gfx_text_center(tx + tw - 43, 195, 0.88f, IPL_LAVENDER, "[+] 3D BOX");
+            }
+
+            /* Transient Status / Cover DL / Error / Toast Pill */
             if (dl.running || dl.status_msg[0]) {
-                gfx_wii_rounded_rect(tx, az_y + 22, tw, 20, 10.0f, RGBA(230, 248, 255, 245), RGBA(205, 238, 252, 245));
-                gfx_wii_rounded_outline(tx, az_y + 22, tw, 20, 10.0f, 1.5f, WII_CYAN);
-                gfx_text_wii_clipped(tx + 10, az_y + 28, tw - 20, 0.95f, WII_CYAN_DEEP, dl.status_msg);
+                gfx_ipl_panel(tx + 36, ty + 28, tw - 72, 22, 8.0f);
+                gfx_text_clipped(tx + 46, ty + 35, tw - 92, 0.92f, IPL_CYAN, dl.status_msg);
             } else if (err_msg[0]) {
-                gfx_wii_rounded_rect(tx, az_y + 22, tw, 22, 10.0f, RGBA(255, 236, 238, 248), RGBA(252, 212, 216, 248));
-                gfx_wii_rounded_outline(tx, az_y + 22, tw, 22, 10.0f, 1.5f, WII_RED_ERR);
-                gfx_text_wii_clipped(tx + 10, az_y + 29, tw - 20, 0.95f, WII_RED_ERR, err_msg);
+                gfx_wii_rounded_rect(tx + 24, ty + 28, tw - 48, 24, 8.0f, RGBA(110, 22, 34, 240), RGBA(74, 14, 24, 240));
+                gfx_wii_rounded_outline(tx + 24, ty + 28, tw - 48, 24, 8.0f, 1.5f, IPL_RED);
+                gfx_text_clipped(tx + 34, ty + 36, tw - 68, 0.92f, IPL_WHITE, err_msg);
             } else if (toast_frames > 0) {
-                gfx_wii_rounded_rect(tx + 82, az_y + 22, tw - 164, 22, 11.0f, RGBA(230, 252, 242, 248), RGBA(200, 242, 226, 248));
-                gfx_wii_rounded_outline(tx + 82, az_y + 22, tw - 164, 22, 11.0f, 1.5f, WII_GREEN_OK);
-                gfx_text_wii_center(320, az_y + 29, 0.95f, WII_GREEN_OK, toast_msg);
+                gfx_ipl_panel(tx + 96, ty + 28, tw - 192, 22, 8.0f);
+                gfx_text_center(320, ty + 35, 0.92f, IPL_GREEN, toast_msg);
             }
 
-            /* OG Wii Bottom Curved Tray & Selected Game Glass Plaque */
-            gfx_wii_panel(tx, by, tw, 76, 14.0f);
+            /* Sleek Minimalist GameCube IPL Bottom Title Plate (zero button-bar clutter!) */
+            f32 by = SAFE_Y + SAFE_H - 76.0f;
+            gfx_ipl_panel(tx, by, tw, 52, 12.0f);
 
             if (s_view_cnt > 0) {
                 const GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
                 char title[84];
                 snprintf(title, sizeof(title), "%s%s", g->is_favorite ? "* " : "", g->name);
-                f32 sc = (gfx_text_width(1.38f, title) <= tw - 24) ? 1.38f : 1.12f;
+                f32 sc = (gfx_text_width(1.38f, title) <= tw - 28) ? 1.38f : 1.12f;
                 f32 ttw = gfx_text_width(sc, title);
-                f32 ttx = (ttw < tw - 20) ? (tx + (tw - ttw) * 0.5f) : (tx + 10.0f);
-                gfx_text_wii_clipped(ttx, by + 8, tw - 20, sc,
-                                     g->is_favorite ? WII_CYAN_DEEP : WII_TEXT_DARK, title);
+                f32 ttx = (ttw < tw - 24) ? (tx + (tw - ttw) * 0.5f) : (tx + 12.0f);
+                gfx_text_clipped(ttx, by + 10, tw - 24, sc,
+                                 g->is_favorite ? IPL_AMBER : IPL_WHITE, title);
 
                 char meta[120];
-                snprintf(meta, sizeof(meta), "[%.6s] %s | %s%s%s%s%s%s",
+                snprintf(meta, sizeof(meta), "%.6s  |  %s  |  %s%s%s%s%s%s",
                          g->id, games_region_str(g->region), games_format_str(g->fmt),
-                         (g->bba_mode == 1) ? " [BBA LAN]" : ((g->bba_mode == 2) ? " [BBA NET]" : ""),
-                         g->has_disc2   ? " [2 DISCS]" : "",
-                         g->has_save    ? " [MEM]"     : "",
-                         g->has_cheat   ? " [GCT]"     : "",
-                         g->has_profile ? " [CUSTOM]"  : "");
-                gfx_text_wii_center(320, by + 28, 0.95f,
-                                    (g->bba_mode > 0) ? WII_CYAN_DEEP : WII_TEXT_MUTED, meta);
-
-                /* 6 Glossy OG Wii Pill Action Buttons */
-                const char *plbls[6] = { "[A] PLAY", "[+] 3D", "[2] ONLINE", g->is_favorite ? "* UNFAV" : "* FAV", "[1] GAME", "[B] WII" };
-                for (int i = 0; i < 6; i++) {
-                    f32 px = tx + 10.0f + (f32)i * (pill_w + 5.0f);
-                    bool hov = in.ir_valid && pt_in(in.ir_x, in.ir_y, px, pill_y, pill_w, 22);
-                    bool is_primary = (i == 0);
-                    bool is_online  = (i == 2 && g->bba_mode > 0);
-                    gfx_wii_button(px, pill_y, pill_w, 22, 11.0f, is_online, hov, is_primary);
-                    if (is_primary) {
-                        gfx_text_center(px + pill_w * 0.5f, pill_y + 7, 0.92f, WII_WHITE, plbls[i]);
-                    } else {
-                        gfx_text_wii_center(px + pill_w * 0.5f, pill_y + 7, 0.92f,
-                                            is_online ? WII_CYAN_DEEP : WII_TEXT_DARK, plbls[i]);
-                    }
-                }
+                         (g->bba_mode == 1) ? "  |  BBA LAN" : ((g->bba_mode == 2) ? "  |  BBA NET" : ""),
+                         g->has_disc2   ? "  |  2 DISCS" : "",
+                         g->has_save    ? "  |  MEM"     : "",
+                         g->has_cheat   ? "  |  GCT"     : "",
+                         g->has_profile ? "  |  CUSTOM"  : "");
+                gfx_text_center(320, by + 33, 0.92f,
+                                (g->bba_mode > 0) ? IPL_CYAN : IPL_SILVER, meta);
             } else {
-                gfx_text_wii_center(320, by + 30, 1.15f, WII_AMBER, "NO GAMES IN THIS FILTER (Press [-])");
+                gfx_text_center(320, by + 20, 1.1f, IPL_AMBER, "NO GAMES IN THIS FILTER (Click FILT or press [B])");
             }
 
-            /* OG Wii Metallic Silver Footer Hint Bar */
-            f32 cy = SAFE_Y + SAFE_H - 20;
-            gfx_wii_rounded_rect(tx, cy, tw, 20, 10.0f, RGBA(232, 238, 246, 240), RGBA(210, 220, 232, 240));
-            gfx_wii_rounded_outline(tx, cy, tw, 20, 10.0f, 1.2f, RGBA(155, 178, 202, 235));
-            gfx_text_wii_center(320, cy + 6, 0.95f, WII_TEXT_DARK,
-                                "[</>]Slide [U/D]A-Z [+]3D [1]Game [2]Online [-]Filt [HOME]");
+            /* Ultra-clean subtle bottom key legend */
+            f32 cy = SAFE_Y + SAFE_H - 18.0f;
+            gfx_text_center(320, cy + 4, 0.90f, IPL_MUTED,
+                            "[</>]Orbit [U/D]A-Z [A]Play [-]View [+]3D [1]Game [2]Online [B]Opts");
 
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
@@ -766,7 +843,7 @@ void ui_run(void) {
             const GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
             if (in.b || in.one) {
                 sound_play(SFX_BACK);
-                screen = SCR_COVERFLOW;
+                screen = SCR_MAIN;
                 continue;
             }
             if (in.a) {
@@ -801,22 +878,22 @@ void ui_run(void) {
             covers_get_inspect_tex(g->id, &full_tex, &disc_tex, &ist);
 
             gfx_begin_frame();
-            gfx_wii_backdrop();
+            gfx_ipl_backdrop(frame);
 
             f32 shift_x = -insp_disc_out * 0.34f;
             gfx_draw_3d_case_inspect(shift_x, 0.12f, -3.55f, insp_rot_y, insp_rot_x, 1.08f,
                                      front_tex, full_tex, disc_tex, insp_disc_out, insp_disc_spin,
-                                     RGBA(110, 128, 152, 255));
+                                     RGBA(102, 84, 214, 255));
 
             f32 tx = SAFE_X, ty = SAFE_Y, tw = SAFE_W;
-            gfx_wii_panel(tx, ty, tw, 28, 12.0f);
-            gfx_text_wii(tx + 12, ty + 10, 1.05f, WII_CYAN_DEEP, "3D CASE INSPECT");
-            gfx_text_wii_clipped(tx + 168, ty + 10, tw - 180, 0.95f, WII_TEXT_MUTED,
-                                 ist.status_msg[0] ? ist.status_msg : g->name);
+            gfx_ipl_panel(tx, ty, tw, 28, 10.0f);
+            gfx_text_shadow(tx + 12, ty + 10, 1.05f, IPL_LAVENDER, "3D CASE INSPECT");
+            gfx_text_clipped(tx + 168, ty + 10, tw - 180, 0.95f, IPL_CYAN,
+                             ist.status_msg[0] ? ist.status_msg : g->name);
 
-            f32 by = SAFE_Y + SAFE_H - 78;
-            gfx_wii_panel(tx, by, tw, 54, 12.0f);
-            gfx_text_wii_center(320, by + 10, 1.2f, WII_TEXT_DARK, g->name);
+            f32 by = SAFE_Y + SAFE_H - 76;
+            gfx_ipl_panel(tx, by, tw, 52, 10.0f);
+            gfx_text_center(320, by + 10, 1.2f, IPL_WHITE, g->name);
             char det[120];
             snprintf(det, sizeof(det), "ID:%.6s | %s | %s | Discs:%d | Save:%s | BBA:%s | Plays:%u",
                      g->id, games_region_str(g->region), games_format_str(g->fmt),
@@ -824,12 +901,11 @@ void ui_run(void) {
                      g->has_save ? "YES" : "NO",
                      (g->bba_mode == 1) ? "LAN" : ((g->bba_mode == 2) ? "NET" : "NO"),
                      (unsigned)g->play_count);
-            gfx_text_wii_center(320, by + 32, 0.92f, WII_TEXT_MUTED, det);
+            gfx_text_center(320, by + 32, 0.92f, IPL_SILVER, det);
 
-            f32 cy = SAFE_Y + SAFE_H - 20;
-            gfx_wii_rounded_rect(tx, cy, tw, 20, 10.0f, RGBA(232, 238, 246, 240), RGBA(210, 220, 232, 240));
-            gfx_text_wii_center(320, cy + 6, 0.95f, WII_TEXT_DARK,
-                                "[A]Flip180 [</>/Tilt]Spin [2]Disc [+]Play [B]Back");
+            f32 cy = SAFE_Y + SAFE_H - 18;
+            gfx_text_center(320, cy + 4, 0.92f, IPL_MUTED,
+                            "[A]Flip180 [</>/Tilt]Spin [2]Disc [+]Play [B]Back");
 
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
@@ -843,7 +919,7 @@ void ui_run(void) {
             const GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
             if (in.up_down || in.left_down)    { disc_sel = (disc_sel + 2) % 3; sound_play(SFX_SLIDE); }
             if (in.down_down || in.right_down) { disc_sel = (disc_sel + 1) % 3; sound_play(SFX_SLIDE); }
-            if (in.b) { sound_play(SFX_BACK); screen = SCR_COVERFLOW; continue; }
+            if (in.b) { sound_play(SFX_BACK); screen = SCR_MAIN; continue; }
 
             f32 px = 148, py = 132, pw = 344, ph = 216;
             if (in.ir_valid) {
@@ -855,27 +931,27 @@ void ui_run(void) {
             if (in.a) {
                 if (disc_sel == 0) launch_game_now(&ncfg, &prefs, lib, s_view_idx[sel_vidx], NULL, false, false, NULL, err_msg, sizeof(err_msg));
                 else if (disc_sel == 1) launch_game_now(&ncfg, &prefs, lib, s_view_idx[sel_vidx], g->nin_path_disc2, false, false, NULL, err_msg, sizeof(err_msg));
-                screen = SCR_COVERFLOW;
+                screen = SCR_MAIN;
                 continue;
             }
 
             gfx_begin_frame();
-            gfx_wii_backdrop();
-            draw_coverflow_3d(lib, cur_scroll, frame);
-            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(220, 230, 242, 165));
+            gfx_ipl_backdrop(frame);
+            if (vmode == VIEW_IPL_RING) draw_ipl_orbit_ring(lib, cur_scroll, frame, cube_ry, cube_rx);
+            else draw_ipl_coverflow(lib, cur_scroll, frame, cube_ry, cube_rx);
+            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 155));
 
-            gfx_wii_panel(px, py, pw, ph, 16.0f);
-            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 34, 14.0f, WII_CYAN, WII_CYAN_DEEP);
-            gfx_text_center(320, py + 13, 1.3f, WII_WHITE, "SELECT DISC");
-            gfx_text_wii_clipped(px + 18, py + 48, pw - 36, 1.0f, WII_TEXT_DARK, g->name);
+            gfx_ipl_panel(px, py, pw, ph, 14.0f);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 34, 12.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+            gfx_text_center(320, py + 13, 1.3f, IPL_WHITE, "SELECT DISC");
+            gfx_text_clipped(px + 18, py + 48, pw - 36, 1.0f, IPL_SILVER, g->name);
 
             const char *dlbls[3] = { "LAUNCH DISC 1", "LAUNCH DISC 2", "CANCEL" };
             for (int i = 0; i < 3; i++) {
                 f32 ry = py + 78 + (f32)i * 40;
                 bool sel = (i == disc_sel);
-                gfx_wii_button(px + 24, ry, pw - 48, 34, 14.0f, sel, sel, sel && i < 2);
-                if (sel && i < 2) gfx_text_center(320, ry + 12, 1.1f, WII_WHITE, dlbls[i]);
-                else gfx_text_wii_center(320, ry + 12, 1.1f, sel ? WII_CYAN_DEEP : WII_TEXT_DARK, dlbls[i]);
+                gfx_ipl_button(px + 24, ry, pw - 48, 34, 10.0f, sel, sel, sel && i < 2);
+                gfx_text_center(320, ry + 12, 1.1f, sel ? IPL_WHITE : IPL_SILVER, dlbls[i]);
             }
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
@@ -953,21 +1029,22 @@ void ui_run(void) {
                 g->has_profile = !profiles_is_default(&edit_prof);
                 sound_play(SFX_BACK);
                 if (filt == FILT_FAV) rebuild_filter_view(lib, filt, &sel_vidx, &cur_scroll);
-                screen = SCR_COVERFLOW;
+                screen = SCR_MAIN;
                 continue;
             }
 
             gfx_begin_frame();
-            gfx_wii_backdrop();
-            draw_coverflow_3d(lib, cur_scroll, frame);
-            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(220, 230, 242, 165));
+            gfx_ipl_backdrop(frame);
+            if (vmode == VIEW_IPL_RING) draw_ipl_orbit_ring(lib, cur_scroll, frame, cube_ry, cube_rx);
+            else draw_ipl_coverflow(lib, cur_scroll, frame, cube_ry, cube_rx);
+            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 155));
 
-            gfx_wii_panel(px, py, pw, ph, 14.0f);
-            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 32, 12.0f, WII_CYAN, WII_CYAN_DEEP);
+            gfx_ipl_panel(px, py, pw, ph, 12.0f);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 32, 10.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
 
             char hdr[84];
             snprintf(hdr, sizeof(hdr), "GAME PROFILE [%.6s]: %.30s", g->id, g->name);
-            gfx_text_clipped(px + 14, py + 12, pw - 28, 1.15f, WII_WHITE, hdr);
+            gfx_text_clipped(px + 14, py + 12, pw - 28, 1.12f, IPL_WHITE, hdr);
 
             char cheat_lbl[40], action_lbl[48], ipl_lbl[40];
             snprintf(cheat_lbl, sizeof(cheat_lbl), "OCARINA CHEATS (%s)", g->has_cheat ? "GCT OK" : "NO GCT");
@@ -998,12 +1075,8 @@ void ui_run(void) {
             for (int r = 0; r < GOPT_ROWS; r++) {
                 f32 ry = ry0 + (f32)r * 26.0f;
                 bool sel = (r == gopt_row);
-                gfx_wii_button(px + 14, ry, pw - 28, 24, 9.0f, sel, sel, sel && r == 12);
-                if (sel && r == 12) {
-                    gfx_text(px + 24, ry + 8, 0.95f, WII_WHITE, glabels[r]);
-                } else {
-                    gfx_text_wii(px + 24, ry + 8, 0.95f, sel ? WII_CYAN_DEEP : WII_TEXT_DARK, glabels[r]);
-                }
+                gfx_ipl_button(px + 14, ry, pw - 28, 24, 8.0f, sel, sel, sel && r == 12);
+                gfx_text_shadow(px + 24, ry + 8, 0.95f, sel ? IPL_WHITE : IPL_SILVER, glabels[r]);
 
                 const char *val = "";
                 bool custom = false;
@@ -1027,23 +1100,23 @@ void ui_run(void) {
 
                 if (val[0]) {
                     f32 vw = gfx_text_width(0.95f, val);
-                    gfx_text_wii(px + pw - vw - 24, ry + 8, 0.95f,
-                                 custom ? WII_GREEN_OK : WII_TEXT_MUTED, val);
+                    gfx_text_shadow(px + pw - vw - 24, ry + 8, 0.95f,
+                                    custom ? IPL_GREEN : IPL_MUTED, val);
                 }
             }
 
             if (toast_frames > 0) {
-                gfx_text_wii_center(320, py + ph - 30, 0.95f, WII_GREEN_OK, toast_msg);
+                gfx_text_center(320, py + ph - 30, 0.95f, IPL_GREEN, toast_msg);
             }
-            gfx_text_wii_center(320, py + ph - 15, 0.92f, WII_TEXT_MUTED,
-                                "[U/D] Select   [A/L/R] Change   [B/1] Save Profile & Back");
+            gfx_text_center(320, py + ph - 15, 0.92f, IPL_MUTED,
+                            "[U/D] Select   [A/L/R] Change   [B/1] Save Profile & Back");
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
             continue;
         }
 
         /* ============================================================== */
-        /* 5. GLOBAL WII & NINTENDOESN'T SETTINGS                         */
+        /* 5. GAMECUBE IPL GLOBAL OPTIONS                                 */
         /* ============================================================== */
         if (screen == SCR_SETTINGS) {
             const int NUM_ROWS = 15;
@@ -1067,7 +1140,16 @@ void ui_run(void) {
             if (toggle) {
                 sound_play(SFX_SELECT);
                 switch (set_row) {
-                    case 0: {
+                    case 0:
+                        vmode = (vmode == VIEW_IPL_RING) ? VIEW_IPL_FLOW : VIEW_IPL_RING;
+                        prefs.view_mode = (int)vmode;
+                        prefs_save(&prefs);
+                        break;
+                    case 1:
+                        filt = (FilterMode)((filt + dir + FILT_COUNT) % FILT_COUNT);
+                        rebuild_filter_view(lib, filt, &sel_vidx, &cur_scroll);
+                        break;
+                    case 2: {
                         StorageDev next = (lib->active_dev == DEV_SD) ? DEV_USB : DEV_SD;
                         games_scan(lib, next);
                         covers_clear_cache();
@@ -1076,22 +1158,15 @@ void ui_run(void) {
                         else                 ncfg.Config &= ~NIN_CFG_USB;
                         break;
                     }
-                    case 1: ncfg.Config ^= NIN_CFG_MEMCARDEMU; break;
-                    case 2: ncfg.Config ^= NIN_CFG_MC_MULTI; break;
-                    case 3: ncfg.MemCardBlocks = (u8)((ncfg.MemCardBlocks + (dir < 0 ? 5 : 1)) % 6); break;
-                    case 4: ncfg.VideoMode ^= NIN_VID_FORCE_DF; break;
-                    case 5: ncfg.VideoScale = (signed char)next_width_val(ncfg.VideoScale, false, dir); break;
-                    case 6: ncfg.Config ^= NIN_CFG_FORCE_WIDE; break;
-                    case 7: ncfg.Config ^= NIN_CFG_SKIP_IPL; break;
-                    case 8: ncfg.Config ^= NIN_CFG_NATIVE_SI; break;
-                    case 9: ncfg.Config ^= NIN_CFG_BBA_EMU; break;
-                    case 10: ncfg.NetworkProfile = (u8)((ncfg.NetworkProfile + (dir < 0 ? 2 : 1)) % 3); break;
-                    case 11:
-                        prefs.sfx_enabled = !prefs.sfx_enabled;
-                        prefs.ambient_bgm = prefs.sfx_enabled;
-                        sound_set_options(prefs.sfx_enabled, prefs.ambient_bgm);
-                        prefs_save(&prefs);
-                        break;
+                    case 3: ncfg.Config ^= NIN_CFG_MEMCARDEMU; break;
+                    case 4: ncfg.Config ^= NIN_CFG_MC_MULTI; break;
+                    case 5: ncfg.MemCardBlocks = (u8)((ncfg.MemCardBlocks + (dir < 0 ? 5 : 1)) % 6); break;
+                    case 6: ncfg.VideoMode ^= NIN_VID_FORCE_DF; break;
+                    case 7: ncfg.VideoScale = (signed char)next_width_val(ncfg.VideoScale, false, dir); break;
+                    case 8: ncfg.Config ^= NIN_CFG_FORCE_WIDE; break;
+                    case 9: ncfg.Config ^= NIN_CFG_SKIP_IPL; break;
+                    case 10: ncfg.Config ^= NIN_CFG_BBA_EMU; break;
+                    case 11: ncfg.NetworkProfile = (u8)((ncfg.NetworkProfile + (dir < 0 ? 2 : 1)) % 3); break;
                     case 12:
                         prefs.exit_target = (prefs.exit_target + (dir < 0 ? 2 : 1)) % 3;
                         prefs_save(&prefs);
@@ -1100,7 +1175,7 @@ void ui_run(void) {
                         if (in.a || ir_click) {
                             covers_start_download_all(lib);
                             nincfg_save(&ncfg, lib->active_dev == DEV_USB);
-                            screen = SCR_COVERFLOW;
+                            screen = SCR_MAIN;
                             continue;
                         }
                         break;
@@ -1117,24 +1192,27 @@ void ui_run(void) {
                 nincfg_save(&ncfg, lib->active_dev == DEV_USB);
                 prefs_save(&prefs);
                 sound_play(SFX_BACK);
-                screen = SCR_COVERFLOW;
+                screen = SCR_MAIN;
                 continue;
             }
 
             gfx_begin_frame();
-            gfx_wii_backdrop();
-            draw_coverflow_3d(lib, cur_scroll, frame);
-            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(220, 230, 242, 165));
+            gfx_ipl_backdrop(frame);
+            if (vmode == VIEW_IPL_RING) draw_ipl_orbit_ring(lib, cur_scroll, frame, cube_ry, cube_rx);
+            else draw_ipl_coverflow(lib, cur_scroll, frame, cube_ry, cube_rx);
+            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 155));
 
-            gfx_wii_panel(px, py, pw, ph, 14.0f);
-            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 30, 12.0f, WII_CYAN, WII_CYAN_DEEP);
-            gfx_text_center(320, py + 11, 1.2f, WII_WHITE, "NINTENDOESN'T WII OPTIONS");
+            gfx_ipl_panel(px, py, pw, ph, 12.0f);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 30, 10.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+            gfx_text_center(320, py + 11, 1.18f, IPL_WHITE, "GAMECUBE IPL OPTIONS");
 
             char ipl_row[48];
             snprintf(ipl_row, sizeof(ipl_row), "GAMECUBE BIOS INTRO (%s)",
                      lib->has_ipl_bios ? "ipl.bin OK" : "No ipl.bin");
 
             const char *labels[15] = {
+                "DISPLAY LAYOUT VIEW",
+                "LIBRARY FILTER",
                 "GAME STORAGE DEVICE",
                 "MEMORY CARD EMULATION",
                 "MEMCARD MULTI (SHARED)",
@@ -1143,10 +1221,8 @@ void ui_run(void) {
                 "VIDEO WIDTH (CRT SCALE)",
                 "FORCE WIDESCREEN (16:9)",
                 ipl_row,
-                "NATIVE CONTROL (GC PORTS)",
                 "BBA EMULATION (LAN / ONLINE)",
                 "BBA WII NETWORK PROFILE",
-                "MENU SFX & AMBIENT PAD",
                 "IN-GAME EXIT RETURN TARGET",
                 "DOWNLOAD MISSING COVERS (GAMETDB)",
                 "BACKUP ALL SAVES -> SD:/saves_backup"
@@ -1156,54 +1232,50 @@ void ui_run(void) {
                 f32 ry = ry0 + (f32)r * 24.8f;
                 bool sel = (r == set_row);
                 bool is_btn = (r >= 13);
-                gfx_wii_button(px + 14, ry, pw - 28, 22.5f, 9.0f, sel, sel, sel && is_btn);
-                if (sel && is_btn) {
-                    gfx_text(px + 24, ry + 7, 0.94f, WII_WHITE, labels[r]);
-                } else {
-                    gfx_text_wii(px + 24, ry + 7, 0.94f, sel ? WII_CYAN_DEEP : WII_TEXT_DARK, labels[r]);
-                }
+                gfx_ipl_button(px + 14, ry, pw - 28, 22.5f, 8.0f, sel, sel, sel && is_btn);
+                gfx_text_shadow(px + 24, ry + 7, 0.94f, sel ? IPL_WHITE : IPL_SILVER, labels[r]);
 
                 if (r < 13) {
                     const char *val = "OFF";
                     bool is_on = false;
-                    if (r == 0)       { val = (lib->active_dev == DEV_USB) ? "USB DRIVE" : "SD CARD"; is_on = true; }
-                    else if (r == 1)  { is_on = (ncfg.Config & NIN_CFG_MEMCARDEMU) != 0; val = is_on ? "ON" : "OFF"; }
-                    else if (r == 2)  { is_on = (ncfg.Config & NIN_CFG_MC_MULTI) != 0;   val = is_on ? "ON" : "OFF"; }
-                    else if (r == 3)  { is_on = true; val = mc_size_label(ncfg.MemCardBlocks); }
-                    else if (r == 4)  { is_on = (ncfg.VideoMode & NIN_VID_FORCE_DF) != 0; val = is_on ? "SHARP ON" : "OFF"; }
-                    else if (r == 5)  { is_on = (ncfg.VideoScale > 0); val = width_label(ncfg.VideoScale); }
-                    else if (r == 6)  { is_on = (ncfg.Config & NIN_CFG_FORCE_WIDE) != 0; val = is_on ? "ON" : "OFF"; }
-                    else if (r == 7)  { is_on = (ncfg.Config & NIN_CFG_SKIP_IPL) == 0;   val = is_on ? "PLAY INTRO" : "SKIP"; }
-                    else if (r == 8)  { is_on = (ncfg.Config & NIN_CFG_NATIVE_SI) != 0;  val = is_on ? "ON" : "OFF"; }
-                    else if (r == 9)  { is_on = (ncfg.Config & NIN_CFG_BBA_EMU) != 0;    val = is_on ? "ON" : "OFF"; }
-                    else if (r == 10) { is_on = true; val = net_prof_label(ncfg.NetworkProfile, false); }
-                    else if (r == 11) { is_on = prefs.sfx_enabled; val = is_on ? "ON" : "MUTED"; }
+                    if (r == 0)       { val = (vmode == VIEW_IPL_RING) ? "IPL ORBIT RING" : "IPL COVER FLOW"; is_on = true; }
+                    else if (r == 1)  { val = FILT_LABELS[filt]; is_on = (filt != FILT_ALL); }
+                    else if (r == 2)  { val = (lib->active_dev == DEV_USB) ? "USB DRIVE" : "SD CARD"; is_on = true; }
+                    else if (r == 3)  { is_on = (ncfg.Config & NIN_CFG_MEMCARDEMU) != 0; val = is_on ? "ON" : "OFF"; }
+                    else if (r == 4)  { is_on = (ncfg.Config & NIN_CFG_MC_MULTI) != 0;   val = is_on ? "ON" : "OFF"; }
+                    else if (r == 5)  { is_on = true; val = mc_size_label(ncfg.MemCardBlocks); }
+                    else if (r == 6)  { is_on = (ncfg.VideoMode & NIN_VID_FORCE_DF) != 0; val = is_on ? "SHARP ON" : "OFF"; }
+                    else if (r == 7)  { is_on = (ncfg.VideoScale > 0); val = width_label(ncfg.VideoScale); }
+                    else if (r == 8)  { is_on = (ncfg.Config & NIN_CFG_FORCE_WIDE) != 0; val = is_on ? "ON" : "OFF"; }
+                    else if (r == 9)  { is_on = (ncfg.Config & NIN_CFG_SKIP_IPL) == 0;   val = is_on ? "PLAY INTRO" : "SKIP"; }
+                    else if (r == 10) { is_on = (ncfg.Config & NIN_CFG_BBA_EMU) != 0;    val = is_on ? "ON" : "OFF"; }
+                    else if (r == 11) { is_on = true; val = net_prof_label(ncfg.NetworkProfile, false); }
                     else if (r == 12) { is_on = (prefs.exit_target != EXIT_HBC); val = exit_target_label(prefs.exit_target); }
 
                     f32 vw = gfx_text_width(0.94f, val);
-                    gfx_text_wii(px + pw - vw - 24, ry + 7, 0.94f,
-                                 is_on ? WII_GREEN_OK : WII_TEXT_MUTED, val);
+                    gfx_text_shadow(px + pw - vw - 24, ry + 7, 0.94f,
+                                    is_on ? IPL_GREEN : IPL_MUTED, val);
                 }
             }
 
             if (toast_frames > 0) {
-                gfx_text_wii_center(320, py + ph - 28, 0.92f, WII_GREEN_OK, toast_msg);
+                gfx_text_center(320, py + ph - 28, 0.92f, IPL_GREEN, toast_msg);
             }
-            gfx_text_wii_center(320, py + ph - 14, 0.92f, WII_TEXT_MUTED,
-                                "[U/D] Select   [A/L/R] Toggle   [B] Save & Return");
+            gfx_text_center(320, py + ph - 14, 0.92f, IPL_MUTED,
+                            "[U/D] Select   [A/L/R] Toggle   [B] Save & Return");
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
             continue;
         }
 
         /* ============================================================== */
-        /* 6. NINTENDOESN'T ONLINE / BBA MULTIPLAYER HUB (OG WII WFC)     */
+        /* 6. NINTENDOESN'T ONLINE / BBA MULTIPLAYER HUB (IPL DARK GLASS) */
         /* ============================================================== */
         if (screen == SCR_ONLINE) {
             if (in.b) {
                 prefs_save(&prefs);
                 sound_play(SFX_BACK);
-                screen = SCR_COVERFLOW;
+                screen = SCR_MAIN;
                 continue;
             }
 
@@ -1223,7 +1295,6 @@ void ui_run(void) {
                         if (in.a) ir_click = true;
                     }
                 }
-                /* 3 Action buttons on row 4 */
                 f32 ay = ry0 + 4 * 32.0f + 4.0f;
                 f32 aw = (pw - 32.0f - 16.0f) / 3.0f;
                 for (int a = 0; a < 3; a++) {
@@ -1233,7 +1304,6 @@ void ui_run(void) {
                         if (in.a) ir_click = true;
                     }
                 }
-                /* Live room list rows 5..8 */
                 f32 lry0 = ay + 54.0f;
                 int shown = (ost.room_count > 4) ? 4 : ost.room_count;
                 for (int k = 0; k < shown; k++) {
@@ -1290,7 +1360,6 @@ void ui_run(void) {
                 if (in.right_down) { online_act = (online_act + 1) % 3; sound_play(SFX_SLIDE); }
                 if (in.a || ir_click) {
                     if (online_act == 0) {
-                        /* LAUNCH VIA BRIDGELESS UDP RELAY */
                         if (bba_cnt <= 0) {
                             snprintf(toast_msg, sizeof(toast_msg), "No BBA game found (MKDD/Kirby/1080/PSO)");
                             toast_frames = 140;
@@ -1298,29 +1367,21 @@ void ui_run(void) {
                             int gidx = bba_list[online_game];
                             const GameEntry *bg = &lib->items[gidx];
                             if (bg->bba_mode == 1) {
-                                /* Register in lobby (best-effort) + write relay.bin for ARM kernel! */
                                 if (online_slot == 1) online_req_create(&prefs, bg, room_code);
                                 else online_req_join(&prefs, room_code);
-                                {
-                                    /* Use the lobby's slot so two Wiis never share a virtual IP */
-                                    int srv_slot = 0;
-                                    if (online_wait_join(online_last_request_seq(), 6000, &srv_slot) && srv_slot >= 1)
-                                        online_slot = srv_slot;
-                                }
 
                                 char rerr[96] = "";
                                 if (online_write_relay_cfg(prefs.relay_host, prefs.relay_port,
                                                            room_code, online_slot, bg->id,
                                                            lib->usb_mounted, rerr, sizeof(rerr))) {
                                     char badge[64];
-                                    snprintf(badge, sizeof(badge), "Relay Room %.4s (10.13.37.%d)", room_code, online_slot);
+                                    snprintf(badge, sizeof(badge), "BBA Room %.4s (10.13.37.%d)", room_code, online_slot);
                                     launch_game_now(&ncfg, &prefs, lib, gidx, NULL, true, true, badge, err_msg, sizeof(err_msg));
                                 } else {
                                     snprintf(toast_msg, sizeof(toast_msg), "%s", rerr);
                                     toast_frames = 160;
                                 }
                             } else {
-                                /* PSO / Homeland connect directly via DNS/IP -> standard BBA mode */
                                 launch_game_now(&ncfg, &prefs, lib, gidx, NULL, true, false,
                                                 "BBA Direct Online (PSO/Homeland)", err_msg, sizeof(err_msg));
                             }
@@ -1345,7 +1406,6 @@ void ui_run(void) {
                     const OnlineRoom *rm = &ost.rooms[ridx];
                     snprintf(room_code, sizeof(room_code), "%.4s", rm->code);
                     online_slot = (rm->players >= 1 && rm->players < 8) ? (rm->players + 1) : 2;
-                    /* Find matching game on user's SD/USB */
                     int match_idx = -1;
                     for (int k = 0; k < bba_cnt; k++) {
                         if (strncmp(lib->items[bba_list[k]].id, rm->game_id, 3) == 0) {
@@ -1356,11 +1416,6 @@ void ui_run(void) {
                     }
                     if (match_idx >= 0) {
                         online_req_join(&prefs, room_code);
-                        {
-                            int srv_slot = 0;
-                            if (online_wait_join(online_last_request_seq(), 6000, &srv_slot) && srv_slot >= 1)
-                                online_slot = srv_slot;
-                        }
                         char rerr[96] = "";
                         if (online_write_relay_cfg(prefs.relay_host, prefs.relay_port,
                                                    room_code, online_slot, lib->items[match_idx].id,
@@ -1379,109 +1434,101 @@ void ui_run(void) {
                 }
             }
 
-            /* RENDER OG WII ONLINE / BBA HUB */
             gfx_begin_frame();
-            gfx_wii_backdrop();
-            draw_coverflow_3d(lib, cur_scroll, frame);
-            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(220, 232, 245, 185));
+            gfx_ipl_backdrop(frame);
+            if (vmode == VIEW_IPL_RING) draw_ipl_orbit_ring(lib, cur_scroll, frame, cube_ry, cube_rx);
+            else draw_ipl_coverflow(lib, cur_scroll, frame, cube_ry, cube_rx);
+            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 165));
 
-            gfx_wii_panel(px, py, pw, ph, 16.0f);
-            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 34, 14.0f, WII_CYAN, WII_CYAN_DEEP);
-            gfx_text(px + 16, py + 13, 1.18f, WII_WHITE, "NINTENDOESN'T ONLINE  (BBA HUB)");
+            gfx_ipl_panel(px, py, pw, ph, 14.0f);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 34, 12.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+            gfx_text_shadow(px + 16, py + 13, 1.15f, IPL_WHITE, "NINTENDOESN'T ONLINE  (BBA HUB)");
             char ip_pill[40];
             snprintf(ip_pill, sizeof(ip_pill), "%s", ost.wifi_ready ? ost.local_ip : "WII WI-FI");
-            gfx_text(px + pw - gfx_text_width(0.95f, ip_pill) - 16, py + 14, 0.95f, RGBA(220, 248, 255, 255), ip_pill);
+            gfx_text_shadow(px + pw - gfx_text_width(0.95f, ip_pill) - 16, py + 14, 0.95f, IPL_CYAN, ip_pill);
 
-            /* Live Lobby Status Strip */
-            gfx_wii_rounded_rect(px + 16, py + 39, pw - 32, 16, 8.0f, RGBA(234, 247, 255, 245), RGBA(214, 240, 252, 245));
-            gfx_text_wii_clipped(px + 24, py + 43, pw - 48, 0.88f, WII_CYAN_DEEP, ost.status_msg);
+            gfx_wii_rounded_rect(px + 16, py + 39, pw - 32, 16, 6.0f, RGBA(18, 16, 52, 235), RGBA(12, 10, 38, 235));
+            gfx_text_clipped(px + 24, py + 43, pw - 48, 0.88f, IPL_CYAN, ost.status_msg);
 
-            /* Row 0: Selected BBA Game */
-            gfx_wii_button(px + 16, ry0, pw - 32, 28, 10.0f, online_row == 0, online_row == 0, false);
-            gfx_text_wii(px + 26, ry0 + 10, 0.95f, WII_TEXT_MUTED, "BBA GAME [L/R]:");
+            gfx_ipl_button(px + 16, ry0, pw - 32, 28, 8.0f, online_row == 0, online_row == 0, false);
+            gfx_text_shadow(px + 26, ry0 + 10, 0.95f, IPL_MUTED, "BBA GAME [L/R]:");
             if (bba_cnt > 0) {
                 const GameEntry *bg = &lib->items[bba_list[online_game]];
                 char gdisp[48];
                 snprintf(gdisp, sizeof(gdisp), "%.28s [%s]", bg->name, (bg->bba_mode == 1) ? "LAN" : "NET");
-                gfx_text_wii_clipped(px + 162, ry0 + 10, pw - 190, 0.98f, WII_CYAN_DEEP, gdisp);
+                gfx_text_clipped(px + 162, ry0 + 10, pw - 190, 0.98f, IPL_CYAN, gdisp);
             } else {
-                gfx_text_wii(px + 162, ry0 + 10, 0.95f, WII_AMBER, "No BBA titles on SD/USB");
+                gfx_text_shadow(px + 162, ry0 + 10, 0.95f, IPL_AMBER, "No BBA titles on SD/USB");
             }
 
-            /* Row 1: Relay Server Host */
             f32 r1y = ry0 + 32.0f;
-            gfx_wii_button(px + 16, r1y, pw - 32, 28, 10.0f, online_row == 1, online_row == 1, false);
-            gfx_text_wii(px + 26, r1y + 10, 0.95f, WII_TEXT_MUTED, "RELAY SERVER [A]:");
+            gfx_ipl_button(px + 16, r1y, pw - 32, 28, 8.0f, online_row == 1, online_row == 1, false);
+            gfx_text_shadow(px + 26, r1y + 10, 0.95f, IPL_MUTED, "LOBBY SERVER [A]:");
             char sdisp[64];
             snprintf(sdisp, sizeof(sdisp), "%.34s:%u", prefs.relay_host, (unsigned)prefs.relay_port);
-            gfx_text_wii_clipped(px + 178, r1y + 10, pw - 204, 0.95f, WII_TEXT_DARK, sdisp);
+            gfx_text_clipped(px + 178, r1y + 10, pw - 204, 0.95f, IPL_WHITE, sdisp);
 
-            /* Row 2: 4-Letter Room Code */
             f32 r2y = ry0 + 64.0f;
-            gfx_wii_button(px + 16, r2y, pw - 32, 28, 10.0f, online_row == 2, online_row == 2, false);
-            gfx_text_wii(px + 26, r2y + 10, 0.95f, WII_TEXT_MUTED, "ROOM CODE [A/1]:");
+            gfx_ipl_button(px + 16, r2y, pw - 32, 28, 8.0f, online_row == 2, online_row == 2, false);
+            gfx_text_shadow(px + 26, r2y + 10, 0.95f, IPL_MUTED, "ROOM CODE [A/1]:");
             char cdisp[48];
             snprintf(cdisp, sizeof(cdisp), "%.4s   (Press [1] for Random)", room_code);
-            gfx_text_wii(px + 178, r2y + 10, 1.0f, WII_CYAN_DEEP, cdisp);
+            gfx_text_shadow(px + 178, r2y + 10, 1.0f, IPL_LAVENDER, cdisp);
 
-            /* Row 3: Virtual LAN Slot & Nickname */
             f32 r3y = ry0 + 96.0f;
-            gfx_wii_button(px + 16, r3y, pw - 32, 28, 10.0f, online_row == 3, online_row == 3, false);
-            gfx_text_wii(px + 26, r3y + 10, 0.95f, WII_TEXT_MUTED, "ROLE [L/R] / NICK [A]:");
+            gfx_ipl_button(px + 16, r3y, pw - 32, 28, 8.0f, online_row == 3, online_row == 3, false);
+            gfx_text_shadow(px + 26, r3y + 10, 0.95f, IPL_MUTED, "ROLE [L/R] / NICK [A]:");
             char ndisp[56];
             snprintf(ndisp, sizeof(ndisp), "%s (10.13.37.%d) | %s",
                      (online_slot == 1) ? "HOST" : "GUEST", online_slot, prefs.nickname);
-            gfx_text_wii_clipped(px + 206, r3y + 10, pw - 232, 0.94f, WII_GREEN_OK, ndisp);
+            gfx_text_clipped(px + 206, r3y + 10, pw - 232, 0.94f, IPL_GREEN, ndisp);
 
-            /* Row 4: 3 Big Glossy OG Wii Action Buttons */
             f32 ay = ry0 + 132.0f;
             f32 aw = (pw - 32.0f - 16.0f) / 3.0f;
-            const char *albls[3] = { "LAUNCH VIA RELAY", "REFRESH LOBBY", "LOCAL LAN / PSO" };
+            const char *albls[3] = { "LAUNCH BBA ROOM", "REFRESH LOBBY", "LOCAL LAN / PSO" };
             for (int a = 0; a < 3; a++) {
                 f32 ax = px + 16.0f + (f32)a * (aw + 8.0f);
                 bool sel = (online_row == 4 && online_act == a);
-                gfx_wii_button(ax, ay, aw, 30, 13.0f, sel, sel, (a == 0));
-                if (a == 0) gfx_text_center(ax + aw * 0.5f, ay + 11, 0.92f, WII_WHITE, albls[a]);
-                else gfx_text_wii_center(ax + aw * 0.5f, ay + 11, 0.92f, sel ? WII_CYAN_DEEP : WII_TEXT_DARK, albls[a]);
+                gfx_ipl_button(ax, ay, aw, 30, 10.0f, sel, sel, (a == 0));
+                gfx_text_center(ax + aw * 0.5f, ay + 11, 0.92f, sel || a == 0 ? IPL_WHITE : IPL_SILVER, albls[a]);
             }
 
-            /* Live Lobby Rooms Browser */
             f32 lhdr_y = ay + 38.0f;
-            gfx_text_wii(px + 18, lhdr_y, 0.95f, WII_CYAN_DEEP, "LIVE LOBBY ROOMS (Click or Press [A] to Join & Play):");
+            gfx_text_shadow(px + 18, lhdr_y, 0.95f, IPL_LAVENDER, "LIVE LOBBY ROOMS (Click or Press [A] to Join):");
 
             f32 lry0 = lhdr_y + 16.0f;
             if (ost.room_count == 0) {
-                gfx_wii_rounded_rect(px + 16, lry0, pw - 32, 92, 10.0f, RGBA(242, 246, 252, 240), RGBA(230, 237, 246, 240));
-                gfx_wii_rounded_outline(px + 16, lry0, pw - 32, 92, 10.0f, 1.2f, RGBA(182, 198, 214, 220));
-                gfx_text_wii_center(320, lry0 + 20, 0.95f, WII_TEXT_MUTED, "No public rooms listed yet.");
-                gfx_text_wii_center(320, lry0 + 42, 0.90f, WII_TEXT_DARK, "Pick a 4-letter Room Code above & press LAUNCH VIA RELAY!");
-                gfx_text_wii_center(320, lry0 + 62, 0.88f, WII_CYAN_DEEP, "Host uses Slot 1 (10.13.37.1) | Friends use Slot 2..4");
+                gfx_wii_rounded_rect(px + 16, lry0, pw - 32, 92, 8.0f, RGBA(18, 14, 48, 225), RGBA(10, 8, 30, 235));
+                gfx_wii_rounded_outline(px + 16, lry0, pw - 32, 92, 8.0f, 1.2f, RGBA(102, 88, 192, 185));
+                gfx_text_center(320, lry0 + 20, 0.95f, IPL_MUTED, "No public rooms listed yet.");
+                gfx_text_center(320, lry0 + 42, 0.90f, IPL_SILVER, "Launch any BBA title directly with LOCAL LAN / PSO or Room Code.");
+                gfx_text_center(320, lry0 + 62, 0.88f, IPL_CYAN, "1080 Avalanche & PSO US-QWERTY helper cheats available in [1] Game!");
             } else {
                 int shown = (ost.room_count > 4) ? 4 : ost.room_count;
                 for (int k = 0; k < shown; k++) {
                     const OnlineRoom *rm = &ost.rooms[k];
                     f32 lry = lry0 + (f32)k * 29.0f;
                     bool sel = (online_row == 5 + k);
-                    gfx_wii_button(px + 16, lry, pw - 32, 26, 9.0f, sel, sel, false);
+                    gfx_ipl_button(px + 16, lry, pw - 32, 26, 8.0f, sel, sel, false);
                     char rline[96];
                     snprintf(rline, sizeof(rline), "[%.4s]  %.24s  | Host: %.12s  (%d/%d)",
                              rm->code, rm->game_name, rm->host_nick, rm->players, rm->max_players);
-                    gfx_text_wii_clipped(px + 26, lry + 9, pw - 52, 0.92f, sel ? WII_CYAN_DEEP : WII_TEXT_DARK, rline);
+                    gfx_text_clipped(px + 26, lry + 9, pw - 52, 0.92f, sel ? IPL_WHITE : IPL_SILVER, rline);
                 }
             }
 
             if (toast_frames > 0) {
-                gfx_text_wii_center(320, py + ph - 32, 0.92f, WII_AMBER, toast_msg);
+                gfx_text_center(320, py + ph - 32, 0.92f, IPL_AMBER, toast_msg);
             }
-            gfx_text_wii_center(320, py + ph - 16, 0.88f, WII_TEXT_MUTED,
-                                "MKDD/Kirby/1080: Enter LAN Mode in-game  |  PSO: DHCP Auto + Server DNS  |  [B] Back");
+            gfx_text_center(320, py + ph - 16, 0.88f, IPL_MUTED,
+                            "MKDD/Kirby/1080: LAN Mode in-game  |  PSO: DHCP Auto + DNS  |  [B] Back");
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
             continue;
         }
 
         /* ============================================================== */
-        /* 7. OG WII ON-SCREEN KEYBOARD MODAL                             */
+        /* 7. GAMECUBE IPL ON-SCREEN KEYBOARD MODAL                       */
         /* ============================================================== */
         if (screen == SCR_TEXT_EDIT) {
             int row = kb_idx / 10;
@@ -1507,7 +1554,6 @@ void ui_run(void) {
             }
 
             if (in.b) {
-                /* Backspace if non-empty, else cancel */
                 size_t l = strlen(edit_buf);
                 if (l > 0) { edit_buf[l - 1] = '\0'; sound_play(SFX_BACK); }
                 else { sound_play(SFX_BACK); screen = edit_return_scr; continue; }
@@ -1544,35 +1590,33 @@ void ui_run(void) {
             }
 
             gfx_begin_frame();
-            gfx_wii_backdrop();
-            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(216, 228, 242, 180));
+            gfx_ipl_backdrop(frame);
+            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 155));
 
-            gfx_wii_panel(px, py, pw, ph, 16.0f);
-            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 30, 14.0f, WII_CYAN, WII_CYAN_DEEP);
-            const char *kt = (edit_target == EDIT_RELAY_HOST) ? "ENTER RELAY SERVER IP / HOST"
+            gfx_ipl_panel(px, py, pw, ph, 14.0f);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 30, 12.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+            const char *kt = (edit_target == EDIT_RELAY_HOST) ? "ENTER LOBBY SERVER IP / HOST"
                            : (edit_target == EDIT_ROOM_CODE)  ? "ENTER 4-LETTER ROOM CODE"
-                           : "ENTER WII NICKNAME";
-            gfx_text_center(320, py + 11, 1.05f, WII_WHITE, kt);
+                           : "ENTER PLAYER NICKNAME";
+            gfx_text_center(320, py + 11, 1.05f, IPL_WHITE, kt);
 
-            /* Input text box */
-            gfx_wii_rounded_rect(px + 18, py + 40, pw - 36, 32, 10.0f, WII_WHITE, RGBA(242, 247, 252, 255));
-            gfx_wii_rounded_outline(px + 18, py + 40, pw - 36, 32, 10.0f, 2.0f, WII_CYAN);
+            gfx_wii_rounded_rect(px + 18, py + 40, pw - 36, 32, 8.0f, RGBA(14, 11, 38, 255), RGBA(9, 7, 26, 255));
+            gfx_wii_rounded_outline(px + 18, py + 40, pw - 36, 32, 8.0f, 1.8f, IPL_CYAN);
             char show_buf[72];
             snprintf(show_buf, sizeof(show_buf), "%s_", edit_buf);
-            gfx_text_wii(px + 28, py + 50, 1.25f, WII_TEXT_DARK, show_buf);
+            gfx_text_shadow(px + 28, py + 50, 1.25f, IPL_WHITE, show_buf);
 
             for (int i = 0; i < 40; i++) {
                 f32 kx = gx0 + (f32)(i % 10) * (kw + kgap);
                 f32 ky = gy0 + (f32)(i / 10) * (kh + 4.0f);
                 bool sel = (i == kb_idx);
                 bool is_ok = (i == 39);
-                gfx_wii_button(kx, ky, kw, kh, 8.0f, sel, sel, is_ok);
-                if (is_ok) gfx_text_center(kx + kw * 0.5f, ky + 14, 1.05f, WII_WHITE, KB_KEYS[i]);
-                else gfx_text_wii_center(kx + kw * 0.5f, ky + 14, 1.1f, sel ? WII_CYAN_DEEP : WII_TEXT_DARK, KB_KEYS[i]);
+                gfx_ipl_button(kx, ky, kw, kh, 6.0f, sel, sel, is_ok);
+                gfx_text_center(kx + kw * 0.5f, ky + 14, 1.05f, (sel || is_ok) ? IPL_WHITE : IPL_SILVER, KB_KEYS[i]);
             }
 
-            gfx_text_wii_center(320, py + ph - 16, 0.9f, WII_TEXT_MUTED,
-                                "[A] Type   [B] Backspace   [+] Save & Done");
+            gfx_text_center(320, py + ph - 16, 0.9f, IPL_MUTED,
+                            "[A] Type   [B] Backspace   [+] Save & Done");
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
         }

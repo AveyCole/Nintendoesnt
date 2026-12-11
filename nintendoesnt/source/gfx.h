@@ -24,12 +24,13 @@ void gfx_fill_rect(f32 x, f32 y, f32 w, f32 h, GXColor c);
 void gfx_grad_rect(f32 x, f32 y, f32 w, f32 h, GXColor top, GXColor bottom);
 void gfx_outline_rect(f32 x, f32 y, f32 w, f32 h, f32 thickness, GXColor c);
 
-// Authentic OG Wii System Menu UI primitives (porcelain silver, glossy glass, cyan glow)
-void gfx_wii_backdrop(void);
+// Authentic GameCube IPL BIOS UI primitives (dark indigo glass, spinning 3D cube, pure GX_QUADS)
+void gfx_ipl_backdrop(u32 frame);
+void gfx_draw_ipl_cube(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 rot_x_deg, f32 scale, u8 alpha);
 void gfx_wii_rounded_rect(f32 x, f32 y, f32 w, f32 h, f32 r, GXColor top, GXColor bottom);
 void gfx_wii_rounded_outline(f32 x, f32 y, f32 w, f32 h, f32 r, f32 t, GXColor c);
-void gfx_wii_panel(f32 x, f32 y, f32 w, f32 h, f32 r);
-void gfx_wii_button(f32 x, f32 y, f32 w, f32 h, f32 r, bool active, bool hovered, bool primary);
+void gfx_ipl_panel(f32 x, f32 y, f32 w, f32 h, f32 r);
+void gfx_ipl_button(f32 x, f32 y, f32 w, f32 h, f32 r, bool active, bool hovered, bool primary);
 void gfx_wii_circle_badge(f32 cx, f32 cy, f32 r, GXColor fill, GXColor border);
 
 void gfx_text(f32 x, f32 y, f32 scale, GXColor c, const char *str);

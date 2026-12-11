@@ -49,6 +49,7 @@ typedef struct {
     bool ir_enabled;
     bool crt_sharp_preset; /* Convenience flag indicator */
     int  exit_target;      /* ExitTarget */
+    int  view_mode;        /* 0 = IPL Orbiting Ring, 1 = IPL Cover Flow */
     char nickname[16];     /* Player display name in Online Lobby */
     char relay_host[64];   /* Nintendoesn't Lobby & UDP Relay server host/IP */
     u16  lobby_port;       /* HTTP Lobby API port (default 44778) */

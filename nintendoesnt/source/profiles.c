@@ -194,6 +194,7 @@ void prefs_defaults(AppPrefs *pr) {
     pr->ir_enabled       = true;
     pr->crt_sharp_preset = false;
     pr->exit_target      = EXIT_HBC;
+    pr->view_mode        = 0; /* Default: GameCube IPL Orbiting Ring */
     snprintf(pr->nickname, sizeof(pr->nickname), "WIIPLAYER");
     snprintf(pr->relay_host, sizeof(pr->relay_host), "192.168.1.100");
     pr->lobby_port       = 44778;
@@ -216,6 +217,7 @@ void prefs_load(AppPrefs *pr) {
         else if (strcmp(line, "ambient") == 0) pr->ambient_bgm = (v != 0);
         else if (strcmp(line, "ir") == 0)      pr->ir_enabled  = (v != 0);
         else if (strcmp(line, "exit_target") == 0 && v >= 0 && v <= 2) pr->exit_target = v;
+        else if (strcmp(line, "view_mode") == 0 && v >= 0 && v <= 1) pr->view_mode = v;
         else if (strcmp(line, "nickname") == 0 && val[0]) snprintf(pr->nickname, sizeof(pr->nickname), "%.15s", val);
         else if (strcmp(line, "relay_host") == 0 && val[0]) snprintf(pr->relay_host, sizeof(pr->relay_host), "%.63s", val);
         else if (strcmp(line, "lobby_port") == 0 && v > 0 && v <= 65535) pr->lobby_port = (u16)v;
@@ -232,6 +234,7 @@ void prefs_save(const AppPrefs *pr) {
     fprintf(f, "ambient=%d\n", pr->ambient_bgm ? 1 : 0);
     fprintf(f, "ir=%d\n", pr->ir_enabled ? 1 : 0);
     fprintf(f, "exit_target=%d\n", pr->exit_target);
+    fprintf(f, "view_mode=%d\n", pr->view_mode);
     fprintf(f, "nickname=%s\n", pr->nickname);
     fprintf(f, "relay_host=%s\n", pr->relay_host);
     fprintf(f, "lobby_port=%u\n", (unsigned)pr->lobby_port);

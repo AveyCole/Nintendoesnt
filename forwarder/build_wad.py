@@ -92,37 +92,51 @@ def load_font(size: int, bold: bool = True):
     return ImageFont.load_default()
 
 
+def draw_iso_cube(dr: ImageDraw.ImageDraw, cx: int, cy: int, r: int):
+    """Draw a crisp isometric GameCube IPL indigo cube with glowing lavender edges."""
+    dx = int(r * 0.866)
+    dy = int(r * 0.5)
+    top = [(cx, cy - r), (cx + dx, cy - dy), (cx, cy), (cx - dx, cy - dy)]
+    left = [(cx - dx, cy - dy), (cx, cy), (cx, cy + r), (cx - dx, cy + dy)]
+    right = [(cx + dx, cy - dy), (cx + dx, cy + dy), (cx, cy + r), (cx, cy)]
+    dr.polygon(top, fill=(138, 120, 248, 255), outline=(218, 212, 255, 255))
+    dr.polygon(left, fill=(84, 64, 198, 255), outline=(196, 186, 255, 255))
+    dr.polygon(right, fill=(56, 40, 148, 255), outline=(172, 162, 245, 255))
+
+
 def make_wii_bg(w: int, h: int, footer_text: str = "") -> Image.Image:
-    im = Image.new("RGBA", (w, h), (245, 248, 252, 255))
+    im = Image.new("RGBA", (w, h), (9, 7, 26, 255))
     dr = ImageDraw.Draw(im)
-    # Porcelain-white vertical gradient
+    # Deep GameCube IPL cosmic indigo gradient
     for y in range(h):
         t = y / max(1, h - 1)
-        r = int(248 - t * 26)
-        g = int(250 - t * 22)
-        b = int(253 - t * 14)
-        dr.line([(0, y), (w, y)], fill=(r, g, b, 255))
-    # Subtle OG Wii horizontal scanlines
-    step = 4 if h > 200 else 3
-    for y in range(0, h, step):
-        dr.line([(0, y), (w, y)], fill=(202, 214, 228, 95))
-    # Luminous Wii Cyan bottom horizon stripe & metallic tray
-    tray_y = int(h * 0.78)
-    dr.rectangle([0, tray_y, w, h], fill=(222, 230, 240, 255))
-    dr.rectangle([0, tray_y, w, tray_y + (4 if h > 200 else 2)], fill=(0, 168, 232, 255))
-    # Soft cyan halo ellipse in center
-    cx, cy = w // 2, int(h * 0.42)
-    rx, ry = int(w * 0.34), int(h * 0.28)
-    for k in range(8, 0, -1):
-        sc = k / 8.0
-        alpha = int(24 * (1.0 - sc) + 8)
+        r = int(8 + 20 * (1.0 - abs(t - 0.55) * 1.6))
+        g = int(6 + 15 * (1.0 - abs(t - 0.55) * 1.6))
+        b = int(24 + 48 * (1.0 - abs(t - 0.55) * 1.6))
+        dr.line([(0, y), (w, y)], fill=(max(5, r), max(4, g), max(16, b), 255))
+    # Subtle indigo perspective grid on lower floor
+    tray_y = int(h * 0.66)
+    dr.rectangle([0, tray_y, w, tray_y + (2 if h > 200 else 1)], fill=(124, 106, 238, 160))
+    for i in range(-5, 6):
+        tx = w // 2 + int(i * w * 0.08)
+        bx = w // 2 + int(i * w * 0.19)
+        dr.line([(tx, tray_y), (bx, h)], fill=(104, 88, 214, 90), width=1)
+    for r in range(1, 5):
+        gy = tray_y + int(((r / 5.0) ** 2) * (h - tray_y))
+        dr.line([(0, gy), (w, gy)], fill=(104, 88, 214, 85), width=1)
+    # Soft indigo aura in center
+    cx, cy = w // 2, int(h * 0.44)
+    rx, ry = int(w * 0.32), int(h * 0.28)
+    for k in range(7, 0, -1):
+        sc = k / 7.0
+        alpha = int(30 * (1.0 - sc) + 8)
         dr.ellipse([cx - int(rx * sc), cy - int(ry * sc), cx + int(rx * sc), cy + int(ry * sc)],
-                   fill=(0, 184, 244, alpha))
+                   fill=(118, 96, 244, alpha))
     if footer_text:
         fnt = load_font(22 if h > 200 else 10, bold=True)
         bbox = dr.textbbox((0, 0), footer_text, font=fnt)
         tw = bbox[2] - bbox[0]
-        dr.text(((w - tw) // 2, tray_y + (28 if h > 200 else 4)), footer_text, font=fnt, fill=(52, 68, 86, 255))
+        dr.text(((w - tw) // 2, int(h * 0.80)), footer_text, font=fnt, fill=(196, 206, 248, 255))
     return im
 
 
@@ -130,49 +144,40 @@ def make_wii_logo(w: int, h: int, small: bool = False) -> Image.Image:
     im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     dr = ImageDraw.Draw(im)
     pad = 4 if not small else 2
-    rad = 24 if not small else 12
-    # Soft drop shadow
-    dr.rounded_rectangle([pad + 2, pad + 3, w - pad, h - pad], radius=rad, fill=(64, 92, 120, 75))
-    # Glossy white pill card with glowing Wii Cyan border
-    dr.rounded_rectangle([pad, pad, w - pad - 2, h - pad - 3], radius=rad,
-                         fill=(252, 254, 255, 255), outline=(0, 168, 232, 255), width=4 if not small else 2)
-    # Top glass gloss strip
-    dr.rounded_rectangle([pad + 6, pad + 4, w - pad - 8, h // 2], radius=rad // 2,
-                         fill=(228, 247, 255, 160))
+    rad = 18 if not small else 10
+    dr.rounded_rectangle([pad, pad, w - pad - 1, h - pad - 1], radius=rad,
+                         fill=(20, 16, 56, 240), outline=(162, 146, 255, 255), width=3 if not small else 2)
     if not small:
-        # Wii cyan glowing orb + Nintendoesn't wordmark
-        dr.ellipse([22, 28, 52, 58], fill=(0, 168, 232, 255), outline=(0, 122, 184, 255), width=2)
-        dr.ellipse([28, 33, 39, 43], fill=(220, 248, 255, 220))
-        f1 = load_font(24, bold=True)
-        f2 = load_font(15, bold=True)
-        dr.text((62, 28), "Nintendoesn't", font=f1, fill=(40, 52, 66, 255))
-        dr.text((62, 64), "GAMECUBE + BBA", font=f2, fill=(0, 134, 198, 255))
-        dr.rounded_rectangle([54, 92, w - 54, 118], radius=12, fill=(0, 168, 232, 255))
+        draw_iso_cube(dr, 38, 52, 22)
+        f1 = load_font(23, bold=True)
+        f2 = load_font(14, bold=True)
+        dr.text((68, 28), "Nintendoesn't", font=f1, fill=(244, 245, 255, 255))
+        dr.text((68, 60), "GAMECUBE IPL", font=f2, fill=(132, 228, 255, 255))
+        dr.rounded_rectangle([54, 92, w - 54, 118], radius=10, fill=(96, 74, 224, 255), outline=(196, 188, 255, 255), width=1)
         f3 = load_font(13, bold=True)
-        lbl = "3D COVER FLOW"
+        lbl = "ORBIT RING + BBA"
         tb = dr.textbbox((0, 0), lbl, font=f3)
         dr.text(((w - (tb[2] - tb[0])) // 2, 97), lbl, font=f3, fill=(255, 255, 255, 255))
     else:
-        dr.ellipse([10, 12, 24, 26], fill=(0, 168, 232, 255))
+        draw_iso_cube(dr, 20, 22, 11)
         f1 = load_font(12, bold=True)
-        dr.text((28, 12), "NDNT", font=f1, fill=(40, 52, 66, 255))
-        f2 = load_font(10, bold=True)
-        dr.text((13, 32), "Nintendoesn't", font=f2, fill=(0, 134, 198, 255))
+        f2 = load_font(9, bold=True)
+        dr.text((36, 14), "NDNT", font=f1, fill=(244, 245, 255, 255))
+        dr.text((12, 36), "Nintendoesn't", font=f2, fill=(132, 228, 255, 255))
     return im
 
 
 def make_hbc_icon_png(out_path: str):
-    """Refresh 128x48 HBC icon.png to match the new OG Wii porcelain + cyan theme!"""
+    """Refresh 128x48 HBC icon.png to match the GameCube IPL Indigo + Spinning Cube identity!"""
     w, h = 128, 48
     im = make_wii_bg(w, h)
     dr = ImageDraw.Draw(im)
-    dr.rounded_rectangle([3, 3, w - 4, h - 4], radius=10, outline=(0, 168, 232, 255), width=2)
-    dr.ellipse([9, 13, 25, 29], fill=(0, 168, 232, 255), outline=(0, 118, 178, 255), width=1)
-    dr.ellipse([12, 16, 18, 21], fill=(224, 250, 255, 220))
+    dr.rounded_rectangle([2, 2, w - 3, h - 3], radius=8, outline=(156, 140, 255, 255), width=2)
+    draw_iso_cube(dr, 18, 24, 12)
     f1 = load_font(13, bold=True)
     f2 = load_font(9, bold=True)
-    dr.text((30, 10), "Nintendoesn't", font=f1, fill=(38, 50, 64, 255))
-    dr.text((30, 27), "3D FLOW + BBA v3", font=f2, fill=(0, 126, 188, 255))
+    dr.text((34, 9), "Nintendoesn't", font=f1, fill=(244, 245, 255, 255))
+    dr.text((34, 26), "GC IPL RING v4", font=f2, fill=(132, 228, 255, 255))
     im.convert("RGB").save(out_path, "PNG")
 
 

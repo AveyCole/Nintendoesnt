@@ -5,6 +5,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #define DEFAULT_FIFO_SIZE (256 * 1024)
 #define FONT_ATLAS_W 128
@@ -121,7 +122,7 @@ void gfx_init(void) {
     memset(s_gp_fifo, 0, DEFAULT_FIFO_SIZE);
     GX_Init(s_gp_fifo, DEFAULT_FIFO_SIZE);
 
-    GXColor bg = {240, 244, 249, 255};
+    GXColor bg = {8, 6, 22, 255};
     GX_SetCopyClear(bg, GX_MAX_Z24);
 
     GX_SetViewport(0, 0, s_rmode->fbWidth, s_rmode->efbHeight, 0, 1);
@@ -330,9 +331,9 @@ void gfx_draw_3d_case(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 scale,
         Vec3 rbr = xform_point( hw, floor_y - ref_h, hd, cy, sy, cx, sx, x, y, z);
         Vec3 rbl = xform_point(-hw, floor_y - ref_h, hd, cy, sy, cx, sx, x, y, z);
 
-        u8 top_a = (u8)((brightness * 68) / 255);
+        u8 top_a = (u8)((brightness * 92) / 255);
         draw_3d_tex_quad(front_tex, rtl, rtr, rbr, rbl,
-                         0.0f, 1.0f, 1.0f, 0.50f,
+                         0.0f, 1.0f, 1.0f, 0.45f,
                          RGBA(brightness, brightness, brightness, top_a),
                          RGBA(brightness, brightness, brightness, 0),
                          true, false, 6);
@@ -466,31 +467,169 @@ void gfx_outline_rect(f32 x, f32 y, f32 w, f32 h, f32 t, GXColor c) {
 }
 
 /* =========================================================================
- * Authentic OG Wii System Menu Visual Primitives (100% Pure GX_QUADS!)
- * Zero GX_TRIANGLEFAN / GX_TRIANGLESTRIP — rock-solid on real Wii GX & 480i CRT!
+ * Authentic GameCube IPL BIOS Visual Primitives (100% Pure GX_QUADS!)
+ * Deep cosmic indigo void, animated perspective floor grid, 3D spinning
+ * translucent GameCube with glowing inner core & lavender specular edges.
  * ========================================================================= */
-void gfx_wii_backdrop(void) {
-    /* Luminous Wii Menu porcelain-white upper backdrop */
-    gfx_grad_rect(0, 0, SCREEN_W, 296, RGBA(248, 250, 253, 255), RGBA(228, 234, 242, 255));
+static void draw_screen_line_quad(f32 x0, f32 y0, f32 x1, f32 y1, f32 half_w, GXColor c) {
+    f32 dx = x1 - x0;
+    f32 dy = y1 - y0;
+    f32 len = sqrtf(dx * dx + dy * dy);
+    if (len < 0.5f) return;
+    f32 nx = (-dy / len) * half_w;
+    f32 ny = ( dx / len) * half_w;
 
-    /* 480i CRT-friendly soft OG Wii horizontal stripes (2px every 8px = zero interlace flicker!) */
     setup_solid_state();
-    GX_Begin(GX_QUADS, GX_VTXFMT0, (u16)((296 / 8) * 4));
-    for (int y = 0; y < 296; y += 8) {
-        f32 fy = (f32)y;
-        GX_Position3f32(0.0f,     fy,        0.0f); GX_Color4u8(200, 212, 226, 48);
-        GX_Position3f32(SCREEN_W, fy,        0.0f); GX_Color4u8(200, 212, 226, 48);
-        GX_Position3f32(SCREEN_W, fy + 2.0f, 0.0f); GX_Color4u8(200, 212, 226, 48);
-        GX_Position3f32(0.0f,     fy + 2.0f, 0.0f); GX_Color4u8(200, 212, 226, 48);
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+        GX_Position3f32(x0 + nx, y0 + ny, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x1 + nx, y1 + ny, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x1 - nx, y1 - ny, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+        GX_Position3f32(x0 - nx, y0 - ny, 0.0f); GX_Color4u8(c.r, c.g, c.b, c.a);
+    GX_End();
+}
+
+void gfx_ipl_backdrop(u32 frame) {
+    /* Deep GameCube IPL cosmic indigo sky */
+    gfx_grad_rect(0, 0, SCREEN_W, 294, RGBA(7, 5, 22, 255), RGBA(24, 18, 62, 255));
+    /* Luminous lavender-indigo horizon glow */
+    gfx_grad_rect(0, 280, SCREEN_W, 16, RGBA(66, 48, 158, 0), RGBA(108, 86, 226, 150));
+    gfx_grad_rect(0, 296, SCREEN_W, 18, RGBA(98, 76, 212, 130), RGBA(18, 13, 46, 255));
+    /* Reflective dark obsidian-indigo floor */
+    gfx_grad_rect(0, 314, SCREEN_W, SCREEN_H - 314, RGBA(15, 11, 38, 255), RGBA(5, 4, 15, 255));
+
+    /* Subtle GameCube IPL perspective floor grid (pure GX_QUADS) */
+    const f32 hy = 298.0f;
+    for (int i = -6; i <= 6; i++) {
+        f32 tx = 320.0f + (f32)i * 44.0f;
+        f32 bx = 320.0f + (f32)i * 112.0f;
+        u8 a = (u8)(52 - abs(i) * 5);
+        draw_screen_line_quad(tx, hy, bx, (f32)SCREEN_H, 0.7f, RGBA(122, 104, 232, a));
+    }
+    f32 drift = fmodf((f32)frame * 0.008f, 1.0f);
+    for (int r = 0; r < 6; r++) {
+        f32 t = ((f32)r + drift) / 6.0f;
+        f32 y = hy + (t * t) * (SCREEN_H - hy);
+        u8 a = (u8)(16 + t * 44);
+        gfx_fill_rect(0, y, SCREEN_W, 1.5f, RGBA(126, 108, 238, a));
+    }
+
+    /* Subtle drifting ambient IPL light motes in upper cosmic space */
+    setup_solid_state();
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 14 * 4);
+    for (int i = 0; i < 14; i++) {
+        f32 mx = fmodf((f32)(i * 97 + 40) + (f32)frame * (0.14f + (f32)(i % 3) * 0.07f), (f32)SCREEN_W);
+        f32 my = 44.0f + (f32)((i * 53) % 210) + sinf((f32)frame * 0.025f + (f32)i) * 5.0f;
+        f32 sz = (i % 3 == 0) ? 2.5f : 1.8f;
+        u8 a = (u8)(45 + (int)(35.0f * (0.5f + 0.5f * sinf((f32)frame * 0.05f + (f32)i * 1.7f))));
+        GX_Position3f32(mx,      my,      0.0f); GX_Color4u8(190, 178, 255, a);
+        GX_Position3f32(mx + sz, my,      0.0f); GX_Color4u8(190, 178, 255, a);
+        GX_Position3f32(mx + sz, my + sz, 0.0f); GX_Color4u8(190, 178, 255, a);
+        GX_Position3f32(mx,      my + sz, 0.0f); GX_Color4u8(190, 178, 255, a);
     }
     GX_End();
+}
 
-    /* Subtle luminous Wii Cyan horizon sheen right behind the 3D covers */
-    gfx_grad_rect(0, 288, SCREEN_W, 10, RGBA(185, 234, 252, 165), RGBA(220, 230, 242, 255));
-    gfx_fill_rect(0, 296, SCREEN_W, 2, RGBA(0, 168, 232, 95));
+static void draw_cube_mesh(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 rot_x_deg,
+                           f32 half_sz, GXColor base_col, u8 alpha, bool draw_edges, GXColor edge_col) {
+    static const f32 V[8][3] = {
+        {-1,  1,  1}, { 1,  1,  1}, { 1, -1,  1}, {-1, -1,  1},
+        {-1,  1, -1}, { 1,  1, -1}, { 1, -1, -1}, {-1, -1, -1}
+    };
+    static const int F[6][4] = {
+        {0, 1, 2, 3}, /* Front */
+        {5, 4, 7, 6}, /* Back */
+        {4, 0, 3, 7}, /* Left */
+        {1, 5, 6, 2}, /* Right */
+        {4, 5, 1, 0}, /* Top */
+        {3, 2, 6, 7}  /* Bottom */
+    };
+    static const int E[12][2] = {
+        {0,1},{1,2},{2,3},{3,0},
+        {4,5},{5,6},{6,7},{7,4},
+        {0,4},{1,5},{2,6},{3,7}
+    };
 
-    /* Reflective pearl-silver gallery floor */
-    gfx_grad_rect(0, 298, SCREEN_W, SCREEN_H - 298, RGBA(224, 232, 242, 255), RGBA(196, 207, 220, 255));
+    f32 ry = rot_y_deg * (3.14159265f / 180.0f);
+    f32 rx = rot_x_deg * (3.14159265f / 180.0f);
+    f32 cy = cosf(ry), sy = sinf(ry);
+    f32 cx = cosf(rx), sx = sinf(rx);
+
+    Vec3 wv[8];
+    f32 sx2[8], sy2[8];
+    for (int i = 0; i < 8; i++) {
+        wv[i] = xform_point(V[i][0] * half_sz, V[i][1] * half_sz, V[i][2] * half_sz,
+                            cy, sy, cx, sx, x, y, z);
+        if (!project_pt(wv[i], &sx2[i], &sy2[i])) return;
+    }
+
+    /* Painter-sort 6 faces back-to-front by average Z */
+    int order[6] = {0, 1, 2, 3, 4, 5};
+    f32 fz[6];
+    for (int f = 0; f < 6; f++) {
+        fz[f] = (wv[F[f][0]].z + wv[F[f][1]].z + wv[F[f][2]].z + wv[F[f][3]].z) * 0.25f;
+    }
+    for (int i = 0; i < 5; i++) {
+        for (int j = i + 1; j < 6; j++) {
+            if (fz[order[i]] > fz[order[j]]) {
+                int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+            }
+        }
+    }
+
+    /* Directional light from upper-left-front for glossy GameCube plastic/glass shading */
+    const f32 lx = -0.45f, ly = 0.68f, lz = 0.58f;
+    for (int k = 0; k < 6; k++) {
+        int f = order[k];
+        Vec3 p0 = wv[F[f][0]], p1 = wv[F[f][1]], p3 = wv[F[f][3]];
+        f32 ux = p1.x - p0.x, uy = p1.y - p0.y, uz = p1.z - p0.z;
+        f32 vx = p3.x - p0.x, vy = p3.y - p0.y, vz = p3.z - p0.z;
+        f32 nx = vy * uz - vz * uy;
+        f32 ny = vz * ux - vx * uz;
+        f32 nz = vx * uy - vy * ux;
+        f32 nl = sqrtf(nx * nx + ny * ny + nz * nz);
+        if (nl > 0.0001f) { nx /= nl; ny /= nl; nz /= nl; }
+        f32 ndl = nx * lx + ny * ly + nz * lz;
+        if (ndl < 0.0f) ndl = -ndl * 0.35f;
+        f32 shade = 0.42f + 0.68f * ndl;
+        if (shade > 1.25f) shade = 1.25f;
+
+        int r_hi = (int)(base_col.r * shade + 18);
+        int g_hi = (int)(base_col.g * shade + 16);
+        int b_hi = (int)(base_col.b * shade + 24);
+        int r_lo = (int)(base_col.r * shade * 0.72f);
+        int g_lo = (int)(base_col.g * shade * 0.72f);
+        int b_lo = (int)(base_col.b * shade * 0.80f);
+        if (r_hi > 255) r_hi = 255;
+        if (g_hi > 255) g_hi = 255;
+        if (b_hi > 255) b_hi = 255;
+
+        setup_solid_state();
+        GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+            GX_Position3f32(sx2[F[f][0]], sy2[F[f][0]], 0.0f); GX_Color4u8((u8)r_hi, (u8)g_hi, (u8)b_hi, alpha);
+            GX_Position3f32(sx2[F[f][1]], sy2[F[f][1]], 0.0f); GX_Color4u8((u8)r_hi, (u8)g_hi, (u8)b_hi, alpha);
+            GX_Position3f32(sx2[F[f][2]], sy2[F[f][2]], 0.0f); GX_Color4u8((u8)r_lo, (u8)g_lo, (u8)b_lo, alpha);
+            GX_Position3f32(sx2[F[f][3]], sy2[F[f][3]], 0.0f); GX_Color4u8((u8)r_lo, (u8)g_lo, (u8)b_lo, alpha);
+        GX_End();
+    }
+
+    if (draw_edges) {
+        for (int e = 0; e < 12; e++) {
+            int a = E[e][0], b = E[e][1];
+            draw_screen_line_quad(sx2[a], sy2[a], sx2[b], sy2[b], 1.15f, edge_col);
+        }
+    }
+}
+
+void gfx_draw_ipl_cube(f32 x, f32 y, f32 z, f32 rot_y_deg, f32 rot_x_deg, f32 scale, u8 alpha) {
+    /* Inner luminous lavender core cube (counter-rotating slightly for authentic IPL depth!) */
+    draw_cube_mesh(x, y, z, -rot_y_deg * 0.65f, rot_x_deg * 0.7f,
+                   0.42f * scale, RGBA(148, 132, 255, 255), (u8)((alpha * 165) / 255),
+                   true, RGBA(215, 210, 255, (u8)((alpha * 170) / 255)));
+
+    /* Outer iconic translucent smoked-indigo GameCube */
+    draw_cube_mesh(x, y, z, rot_y_deg, rot_x_deg,
+                   0.82f * scale, RGBA(98, 78, 214, 255), (u8)((alpha * 118) / 255),
+                   true, RGBA(198, 192, 255, (u8)((alpha * 225) / 255)));
 }
 
 static GXColor lerp_color(GXColor a, GXColor b, f32 t) {
@@ -600,52 +739,45 @@ void gfx_wii_rounded_outline(f32 x, f32 y, f32 w, f32 h, f32 r, f32 t, GXColor c
     GX_End();
 }
 
-void gfx_wii_panel(f32 x, f32 y, f32 w, f32 h, f32 r) {
-    /* Soft Wii drop shadow */
+void gfx_ipl_panel(f32 x, f32 y, f32 w, f32 h, f32 r) {
+    /* Deep smoked-indigo GameCube IPL glass panel */
     gfx_wii_rounded_rect(x + 2.0f, y + 3.0f, w, h, r,
-                         RGBA(72, 92, 114, 48), RGBA(52, 70, 92, 62));
-    /* Crisp frosted white/silver Wii modal surface */
+                         RGBA(4, 3, 14, 150), RGBA(2, 2, 10, 175));
     gfx_wii_rounded_rect(x, y, w, h, r,
-                         RGBA(253, 254, 255, 248), RGBA(234, 240, 248, 248));
-    /* Top glass sheen */
-    f32 sheen_h = (h * 0.28f < 28.0f) ? (h * 0.28f) : 28.0f;
+                         RGBA(22, 18, 58, 232), RGBA(11, 9, 32, 240));
+    /* Subtle lavender top bevel sheen */
+    f32 sheen_h = (h * 0.24f < 22.0f) ? (h * 0.24f) : 22.0f;
     gfx_wii_rounded_rect(x + 2.0f, y + 2.0f, w - 4.0f, sheen_h, (r > 3.0f ? r - 2.0f : r),
-                         RGBA(255, 255, 255, 160), RGBA(255, 255, 255, 12));
-    /* Clean metallic Wii silver-blue rim */
-    gfx_wii_rounded_outline(x, y, w, h, r, 2.0f, RGBA(148, 178, 206, 245));
+                         RGBA(168, 154, 255, 42), RGBA(168, 154, 255, 4));
+    gfx_wii_rounded_outline(x, y, w, h, r, 1.8f, RGBA(138, 122, 236, 235));
 }
 
-void gfx_wii_button(f32 x, f32 y, f32 w, f32 h, f32 r, bool active, bool hovered, bool primary) {
-    /* Subtle soft drop shadow */
-    gfx_wii_rounded_rect(x + 1.0f, y + 2.0f, w, h, r,
-                         RGBA(65, 86, 110, 42), RGBA(50, 70, 94, 58));
-
+void gfx_ipl_button(f32 x, f32 y, f32 w, f32 h, f32 r, bool active, bool hovered, bool primary) {
     GXColor top, bot, rim;
     if (primary) {
-        top = hovered ? RGBA(52, 208, 255, 255) : RGBA(16, 184, 242, 255);
-        bot = hovered ? RGBA(0, 152, 218, 255)  : RGBA(0, 134, 202, 255);
-        rim = hovered ? RGBA(168, 238, 255, 255): RGBA(0, 112, 174, 255);
+        top = hovered ? RGBA(132, 108, 252, 255) : RGBA(102, 78, 226, 255);
+        bot = hovered ? RGBA(84, 62, 198, 255)   : RGBA(62, 44, 158, 255);
+        rim = hovered ? RGBA(220, 240, 255, 255) : RGBA(178, 166, 255, 255);
     } else if (active) {
-        top = RGBA(224, 247, 255, 255);
-        bot = RGBA(184, 232, 252, 255);
-        rim = RGBA(0, 168, 232, 255);
+        top = RGBA(78, 60, 186, 245);
+        bot = RGBA(46, 34, 128, 245);
+        rim = RGBA(152, 228, 255, 255);
     } else if (hovered) {
-        top = RGBA(242, 251, 255, 255);
-        bot = RGBA(214, 240, 252, 255);
-        rim = RGBA(42, 194, 246, 255);
+        top = RGBA(58, 46, 148, 240);
+        bot = RGBA(34, 26, 98, 240);
+        rim = RGBA(178, 168, 255, 255);
     } else {
-        top = RGBA(255, 255, 255, 248);
-        bot = RGBA(226, 233, 242, 248);
-        rim = RGBA(170, 186, 204, 240);
+        top = RGBA(28, 22, 72, 220);
+        bot = RGBA(16, 12, 46, 228);
+        rim = RGBA(104, 92, 188, 200);
     }
 
     gfx_wii_rounded_rect(x, y, w, h, r, top, bot);
-    /* Top glossy Wii highlight */
-    gfx_wii_rounded_rect(x + 2.0f, y + 1.5f, w - 4.0f, h * 0.44f,
+    gfx_wii_rounded_rect(x + 2.0f, y + 1.5f, w - 4.0f, h * 0.42f,
                          (r > 2.0f ? r - 1.5f : r),
-                         RGBA(255, 255, 255, primary ? 115 : 145),
-                         RGBA(255, 255, 255, 10));
-    gfx_wii_rounded_outline(x, y, w, h, r, (active || hovered) ? 2.0f : 1.5f, rim);
+                         RGBA(225, 220, 255, primary ? 56 : 36),
+                         RGBA(225, 220, 255, 4));
+    gfx_wii_rounded_outline(x, y, w, h, r, (active || hovered) ? 2.0f : 1.2f, rim);
 }
 
 void gfx_wii_circle_badge(f32 cx, f32 cy, f32 r, GXColor fill, GXColor border) {
@@ -769,18 +901,16 @@ static void draw_tri(f32 x0, f32 y0, f32 x1, f32 y1, f32 x2, f32 y2, GXColor c) 
 
 void gfx_draw_pointer(f32 x, f32 y, bool pressed) {
     setup_solid_state();
-    /* Soft OG Wii cursor drop shadow */
-    GXColor sh = RGBA(60, 82, 106, 95);
-    draw_tri(x + 3, y + 3, x + 3, y + 25, x + 11, y + 19, sh);
-    draw_tri(x + 3, y + 3, x + 11, y + 19, x + 20, y + 20, sh);
+    GXColor sh = RGBA(0, 0, 0, 180);
+    draw_tri(x + 2, y + 2, x + 2, y + 24, x + 10, y + 18, sh);
+    draw_tri(x + 2, y + 2, x + 10, y + 18, x + 19, y + 19, sh);
 
-    /* Iconic OG Wii Cyan outer aura (brightens when A is held) */
-    GXColor halo = pressed ? RGBA(0, 140, 212, 235) : RGBA(40, 198, 248, 225);
+    /* GameCube IPL Lavender-Indigo outer glow (bright cyan when pressed) */
+    GXColor halo = pressed ? RGBA(120, 236, 255, 245) : RGBA(168, 150, 255, 235);
     draw_tri(x - 2, y - 2, x - 2, y + 24, x + 9, y + 17, halo);
     draw_tri(x - 2, y - 2, x + 9, y + 17, x + 19, y + 18, halo);
 
-    /* Crisp white Wii pointer core */
-    GXColor fl = RGBA(255, 255, 255, 255);
+    GXColor fl = RGBA(246, 246, 255, 255);
     draw_tri(x + 1, y + 2, x + 1, y + 19, x + 7, y + 14, fl);
     draw_tri(x + 1, y + 2, x + 7, y + 14, x + 14, y + 15, fl);
 }
