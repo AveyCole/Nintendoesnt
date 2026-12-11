@@ -57,6 +57,12 @@ void online_req_refresh(const AppPrefs *prefs);
 void online_req_create(const AppPrefs *prefs, const GameEntry *game, const char *room_code);
 void online_req_join(const AppPrefs *prefs, const char *room_code);
 
+/* Sequence number of the most recent request (read right after online_req_*). */
+u32  online_last_request_seq(void);
+/* Block up to timeout_ms for request `seq` to finish. True if the lobby
+ * accepted the create/join; *slot_out then holds the server-assigned slot. */
+bool online_wait_join(u32 seq, int timeout_ms, int *slot_out);
+
 /* Write or clear /apps/nintendoesnt/relay.bin for ARM kernel BBA UDP tunneling */
 bool online_write_relay_cfg(const char *relay_host, u16 relay_port,
                             const char *room_code, int slot, const char *game_id,

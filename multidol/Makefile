@@ -49,3 +49,5 @@ $(TARGET): $(TARGET_LINKED)
 
 clean:
 	-$(RM) -rf $(TARGET_LINKED) $(TARGET) $(OBJS) $(DEPDIR)
+
+CFLAGS += -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=return-mismatch  # GCC14+ compat (Nintendoesnt)

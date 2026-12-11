@@ -254,6 +254,8 @@ static u32 SOCKAlarm()
 					u8 *rb = s_relayRxBuf[(int)s_fdRxIdx[i]];
 					u8 *dst = s_fdRxDst[i];
 					u32 maxl = s_fdRxMaxLen[i];
+					/* IOS wrote rb behind the ARM D-cache: drop stale lines before parsing */
+					sync_before_read(rb, NDNT_BUF_SZ);
 					if(res >= NDNT_UDP_HDR_SZ && read32((u32)rb) == NDNT_PKT_MAGIC)
 					{
 						u32 src_vip = read32((u32)(rb + 8));
@@ -411,10 +413,36 @@ static u32 SOCKAlarm()
 	return 0;
 }
 
-void SOCKInit()
+/* Called from main() right after ConfigInit(), BEFORE the DI read thread is
+ * created, so this FatFS access can't race disc reads. Only reads the file;
+ * buffers are allocated later in SOCKInit() once soHeap exists. */
+void SOCKLoadRelayConfig(void)
 {
 	FIL rf;
 	u32 rread = 0;
+
+	s_relayActive = 0;
+	memset(&s_relayCfg, 0, sizeof(s_relayCfg));
+
+	if(f_open_char(&rf, "/apps/nintendoesnt/relay.bin", FA_OPEN_EXISTING | FA_READ) == FR_OK)
+	{
+		f_read(&rf, &s_relayCfg, sizeof(s_relayCfg), &rread);
+		f_close(&rf);
+		if(rread == sizeof(s_relayCfg) &&
+		   s_relayCfg.magic == NDNT_RELAY_MAGIC &&
+		   s_relayCfg.enabled == 1 &&
+		   s_relayCfg.relay_ip != 0 &&
+		   s_relayCfg.relay_port != 0)
+		{
+			s_relayActive = 1;
+		}
+	}
+	if(!s_relayActive)
+		memset(&s_relayCfg, 0, sizeof(s_relayCfg));
+}
+
+void SOCKInit()
+{
 	int i;
 
 	//give us 128KB, should be plenty
@@ -436,32 +464,21 @@ void SOCKInit()
 		s_fdRxIdx[i] = -1;
 	}
 
-	s_relayActive = 0;
-	memset(&s_relayCfg, 0, sizeof(s_relayCfg));
 	memset(s_txPoolUsed, 0, sizeof(s_txPoolUsed));
 	memset(s_rxPoolUsed, 0, sizeof(s_rxPoolUsed));
 	for(i = 0; i < 16; i++) { s_boundTable[i].sock = -1; s_boundTable[i].port = 0; }
 
-	if(f_open_char(&rf, "/apps/nintendoesnt/relay.bin", FA_OPEN_EXISTING | FA_READ) == FR_OK)
+	/* s_relayActive / s_relayCfg were set by SOCKLoadRelayConfig() earlier. */
+	if(s_relayActive)
 	{
-		f_read(&rf, &s_relayCfg, sizeof(s_relayCfg), &rread);
-		f_close(&rf);
-		if(rread == sizeof(s_relayCfg) &&
-		   s_relayCfg.magic == NDNT_RELAY_MAGIC &&
-		   s_relayCfg.enabled == 1 &&
-		   s_relayCfg.relay_ip != 0 &&
-		   s_relayCfg.relay_port != 0)
+		for(i = 0; i < NDNT_POOL_SZ; i++)
 		{
-			s_relayActive = 1;
-			for(i = 0; i < NDNT_POOL_SZ; i++)
-			{
-				s_relayTxBuf[i] = (u8*)heap_alloc_aligned(soHeap, NDNT_BUF_SZ, 32);
-				s_relayRxBuf[i] = (u8*)heap_alloc_aligned(soHeap, NDNT_BUF_SZ, 32);
-			}
-			s_helloBuf = (u8*)heap_alloc_aligned(soHeap, 32, 32);
-			s_helloParams = heap_alloc_aligned(soHeap, sizeof(struct sendto_params), 32);
-			s_helloVec = (ioctlv*)heap_alloc_aligned(soHeap, sizeof(ioctlv) * 2, 32);
+			s_relayTxBuf[i] = (u8*)heap_alloc_aligned(soHeap, NDNT_BUF_SZ, 32);
+			s_relayRxBuf[i] = (u8*)heap_alloc_aligned(soHeap, NDNT_BUF_SZ, 32);
 		}
+		s_helloBuf = (u8*)heap_alloc_aligned(soHeap, 32, 32);
+		s_helloParams = heap_alloc_aligned(soHeap, sizeof(struct sendto_params), 32);
+		s_helloVec = (ioctlv*)heap_alloc_aligned(soHeap, sizeof(ioctlv) * 2, 32);
 	}
 
 	soqueueheap = (u8*)heap_alloc_aligned(soHeap, 0x200, 32);

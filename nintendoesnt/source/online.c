@@ -31,6 +31,9 @@ static char          s_req_nick[16];
 static char          s_req_code[8];
 static char          s_req_gid[8];
 static char          s_req_gname[48];
+/* Request sequencing so the launcher can wait for the lobby's slot reply */
+static volatile u32   s_req_seq  = 0;
+static volatile u32   s_done_seq = 0;
 
 static void url_encode_simple(const char *in, char *out, int out_sz) {
     int o = 0;
@@ -90,11 +93,13 @@ static void *online_worker(void *arg) {
         OnlineReqType rtype = OREQ_NONE;
         char host[64], nick[16], code[8], gid[8], gname[48];
         u16 lport = 44778, rport = 44777;
+        u32 seq = 0;
 
         LWP_MutexLock(s_mtx);
         if (s_req_type != OREQ_NONE) {
             rtype = s_req_type;
             s_req_type = OREQ_NONE;
+            seq = s_req_seq;
             snprintf(host, sizeof(host), "%s", s_req_host);
             lport = s_req_lport;
             rport = s_req_rport;
@@ -117,6 +122,7 @@ static void *online_worker(void *arg) {
             s_st.wifi_ready = false;
             s_st.busy = false;
             snprintf(s_st.status_msg, sizeof(s_st.status_msg), "Wi-Fi offline: %.64s", err_buf);
+            s_done_seq = seq;
             LWP_MutexUnlock(s_mtx);
             continue;
         }
@@ -193,6 +199,7 @@ static void *online_worker(void *arg) {
         }
         if (body) free(body);
         s_st.busy = false;
+        s_done_seq = seq;
         LWP_MutexUnlock(s_mtx);
     }
     return NULL;
@@ -248,6 +255,7 @@ void online_req_refresh(const AppPrefs *prefs) {
     s_req_rport = prefs->relay_port;
     snprintf(s_req_nick, sizeof(s_req_nick), "%s", prefs->nickname);
     s_req_type = OREQ_REFRESH;
+    s_req_seq++;
     snprintf(s_st.status_msg, sizeof(s_st.status_msg), "Contacting Lobby %s...", prefs->relay_host);
     LWP_MutexUnlock(s_mtx);
 }
@@ -264,6 +272,7 @@ void online_req_create(const AppPrefs *prefs, const GameEntry *game, const char 
     snprintf(s_req_gname, sizeof(s_req_gname), "%.47s", game ? game->name : "BBA Game");
     s_st.has_joined = false;
     s_req_type = OREQ_CREATE;
+    s_req_seq++;
     snprintf(s_st.status_msg, sizeof(s_st.status_msg), "Creating room %.4s...", room_code);
     LWP_MutexUnlock(s_mtx);
 }
@@ -278,6 +287,7 @@ void online_req_join(const AppPrefs *prefs, const char *room_code) {
     snprintf(s_req_code, sizeof(s_req_code), "%.4s", room_code);
     s_st.has_joined = false;
     s_req_type = OREQ_JOIN;
+    s_req_seq++;
     snprintf(s_st.status_msg, sizeof(s_st.status_msg), "Joining room %.4s...", room_code);
     LWP_MutexUnlock(s_mtx);
 }
@@ -452,4 +462,24 @@ bool online_install_bba_cheat(const GameEntry *g, char *msg_out, int msg_sz) {
 
     snprintf(msg_out, (size_t)msg_sz, "Installed %s -> /codes/%.6s.gct!", desc, g->id);
     return true;
+}
+
+u32 online_last_request_seq(void) {
+    return s_req_seq;
+}
+
+bool online_wait_join(u32 seq, int timeout_ms, int *slot_out) {
+    if (s_mtx == LWP_MUTEX_NULL) return false;
+    for (int t = 0; t < timeout_ms; t += 20) {
+        if ((s32)(s_done_seq - seq) >= 0) break;
+        usleep(20000);
+    }
+    bool ok = false;
+    LWP_MutexLock(s_mtx);
+    if ((s32)(s_done_seq - seq) >= 0 && s_st.has_joined) {
+        if (slot_out) *slot_out = s_st.assigned_slot;
+        ok = true;
+    }
+    LWP_MutexUnlock(s_mtx);
+    return ok;
 }

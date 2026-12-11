@@ -35,9 +35,14 @@ PEER_TTL_SEC = 90.0
 ROOM_TTL_SEC = 600.0
 
 
+def _vip(v: int) -> str:
+    return socket.inet_ntoa(struct.pack("!I", v))
+
+
 class RelayState:
-    def __init__(self, udp_port: int):
+    def __init__(self, udp_port: int, verbose: bool = False):
         self.lock = threading.Lock()
+        self.verbose = verbose
         self.udp_port = udp_port
         # rooms[code] = { "code", "game_id", "game_name", "host", "max_players", "slots": {vip: nick}, "updated": ts }
         self.rooms = {}
@@ -87,10 +92,16 @@ class RelayState:
                     "updated": time.time(),
                 }
                 self.rooms[code] = rm
+            nick = nick or "WIIPLAYER"
+            # Re-joining with the same nickname keeps the same slot (same virtual IP)
+            for s_no, s_nick in rm["slots"].items():
+                if s_no != 1 and s_nick == nick:
+                    rm["updated"] = time.time()
+                    return code, s_no, self.udp_port
             slot = 2
             while slot in rm["slots"] and slot < 8:
                 slot += 1
-            rm["slots"][slot] = nick or f"P{slot}"
+            rm["slots"][slot] = nick
             rm["updated"] = time.time()
             return code, slot, self.udp_port
 
@@ -117,7 +128,9 @@ class RelayState:
         now = time.time()
 
         targets = []
+        is_new = False
         with self.lock:
+            is_new = (room, src_vip, src_port) not in self.peers
             self.pkt_count += 1
             # Register sender's NAT endpoint for this GC port
             self.peers[(room, src_vip, src_port)] = {"addr": addr, "seen": now}
@@ -125,10 +138,9 @@ class RelayState:
                 self.rooms[room]["updated"] = now
 
             if dst_vip == 0:
-                # HELLO / NAT registration packet only
-                return
-
-            if dst_vip == 0xFFFFFFFF:
+                # HELLO / NAT registration packet only: nothing to forward
+                pass
+            elif dst_vip == 0xFFFFFFFF:
                 # Broadcast (e.g. SSDP port 1900 discovery) -> fan out to every OTHER VIP in this room
                 other_vips = {vip for (rc, vip, _p) in self.peers.keys() if rc == room and vip != src_vip}
                 for ovip in other_vips:
@@ -152,6 +164,12 @@ class RelayState:
                 if ent and (now - ent["seen"] <= PEER_TTL_SEC):
                     targets.append(ent["addr"])
 
+        if self.verbose or is_new:
+            kind = "HELLO" if dst_vip == 0 else ("BCAST" if dst_vip == 0xFFFFFFFF else "UNICAST")
+            print(f"[UDP] {room} {kind:7s} {_vip(src_vip)}:{src_port} -> "
+                  f"{_vip(dst_vip) if dst_vip not in (0, 0xFFFFFFFF) else '*'}:{dst_port} "
+                  f"{len(data) - HDR_SIZE}B from {addr[0]}:{addr[1]} -> {len(targets)} peer(s)"
+                  + ("  [new peer]" if is_new else ""), flush=True)
         for taddr in targets:
             try:
                 sock.sendto(data, taddr)
@@ -254,6 +272,8 @@ def run_self_test() -> int:
         assert r1.startswith("OK|KART|1|44797"), f"Unexpected create reply: {r1}"
         r2 = urllib.request.urlopen("http://127.0.0.1:44798/api/join?code=KART&nick=WII2").read().decode()
         assert r2.startswith("OK|KART|2|44797"), f"Unexpected join reply: {r2}"
+        r3 = urllib.request.urlopen("http://127.0.0.1:44798/api/join?code=KART&nick=WII2").read().decode()
+        assert r3.startswith("OK|KART|2|44797"), f"Re-join should keep slot 2: {r3}"
         rooms = urllib.request.urlopen("http://127.0.0.1:44798/api/rooms").read().decode()
         assert "ROOM|KART|GM4E01|Double Dash|WII1|2|4" in rooms, f"Unexpected rooms reply: {rooms}"
 
@@ -301,12 +321,13 @@ def main():
     ap.add_argument("--udp-port", type=int, default=44777, help="UDP BBA Relay port (default 44777)")
     ap.add_argument("--http-port", type=int, default=44778, help="HTTP Lobby API port (default 44778)")
     ap.add_argument("--self-test", action="store_true", help="Run automated loopback test and exit")
+    ap.add_argument("--verbose", "-v", action="store_true", help="Log every relayed packet (new peers are always logged)")
     args = ap.parse_args()
 
     if args.self_test:
         sys.exit(run_self_test())
 
-    state = RelayState(udp_port=args.udp_port)
+    state = RelayState(udp_port=args.udp_port, verbose=args.verbose)
     stop_evt = threading.Event()
     udp_thr = threading.Thread(target=run_udp_relay, args=(state, args.host, args.udp_port, stop_evt), daemon=True)
     udp_thr.start()

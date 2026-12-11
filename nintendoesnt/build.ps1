@@ -33,6 +33,14 @@ foreach ($f in $allSrc) {
     $objs += $obj
 }
 
+# Embedded core = upstream loader.dol + our kernel (relay) packed by patch_kernel.py.
+# Build the kernel first from the repo root: make -C kernel windows=1
+$kernelBin = Join-Path $rootDir "..\kernel\kernel.bin"
+if (-not (Test-Path $kernelBin)) { Write-Error "Missing $kernelBin - build the kernel first (make -C kernel windows=1)"; exit 1 }
+Write-Host "[CORE] patch_kernel.py"
+& py -I (Join-Path $rootDir "patch_kernel.py")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 $asmSrc = Get-ChildItem $srcDir -Filter "*.S" | Sort-Object Name
 foreach ($f in $asmSrc) {
     $obj = Join-Path $buildDir ($f.BaseName + ".o")

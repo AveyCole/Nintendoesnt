@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #ifndef _SOCK_H_
 #define _SOCK_H_
 
+void SOCKLoadRelayConfig(void);
 void SOCKInit();
 void SOCKShutdown();
 void SOCKUpdateRegisters();

@@ -219,6 +219,11 @@ int _main( int argc, char *argv[] )
 	BootStatus(7, s_size, s_cnt);
 	ConfigInit();
 
+	/* Nintendoesn't relay: read relay.bin NOW, while this is the only thread
+	 * touching FatFS. Reading it later in SOCKInit() raced the DI read thread
+	 * (FatFS is not reentrant here) and could hang every game launch. */
+	SOCKLoadRelayConfig();
+
 	if (ConfigGetConfig(NIN_CFG_LOG))
 		SDisInit = 1;  // Looks okay after threading fix
 	dbgprintf("Game path: %s\r\n", ConfigGetGamePath());

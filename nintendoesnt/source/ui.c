@@ -1301,6 +1301,12 @@ void ui_run(void) {
                                 /* Register in lobby (best-effort) + write relay.bin for ARM kernel! */
                                 if (online_slot == 1) online_req_create(&prefs, bg, room_code);
                                 else online_req_join(&prefs, room_code);
+                                {
+                                    /* Use the lobby's slot so two Wiis never share a virtual IP */
+                                    int srv_slot = 0;
+                                    if (online_wait_join(online_last_request_seq(), 6000, &srv_slot) && srv_slot >= 1)
+                                        online_slot = srv_slot;
+                                }
 
                                 char rerr[96] = "";
                                 if (online_write_relay_cfg(prefs.relay_host, prefs.relay_port,
@@ -1350,6 +1356,11 @@ void ui_run(void) {
                     }
                     if (match_idx >= 0) {
                         online_req_join(&prefs, room_code);
+                        {
+                            int srv_slot = 0;
+                            if (online_wait_join(online_last_request_seq(), 6000, &srv_slot) && srv_slot >= 1)
+                                online_slot = srv_slot;
+                        }
                         char rerr[96] = "";
                         if (online_write_relay_cfg(prefs.relay_host, prefs.relay_port,
                                                    room_code, online_slot, lib->items[match_idx].id,
