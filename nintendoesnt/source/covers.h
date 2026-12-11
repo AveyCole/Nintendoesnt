@@ -39,7 +39,9 @@ void covers_shutdown(void);
 void covers_clear_cache(void);
 
 // Tell background loader which game index is centered so +/- 6 covers stay cached at 60fps
-void covers_update_focus(const GameLibrary *lib, int center_idx);
+/* view_idx maps cover-flow positions to library indices (the filtered view the
+ * UI is drawing). The loader prefetches around sel_vidx in that view order. */
+void covers_update_focus(const GameLibrary *lib, const int *view_idx, int view_cnt, int sel_vidx);
 
 // Non-blocking: returns GXTexObj* for game (real box art if cached, else crisp GC case placeholder)
 GXTexObj *covers_get_tex(const GameEntry *game, u32 frame_tick);

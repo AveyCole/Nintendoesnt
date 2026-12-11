@@ -12,7 +12,13 @@
 #include <string.h>
 #include <unistd.h>
 
-#define CACHE_SLOTS    17
+/* Cover flow draws up to 11 cases (center +/- 5). Keep enough slots for the
+ * whole prefetch window (center +/- PREFETCH_SPAN) plus headroom so a slot that
+ * is on screen never has to be recycled. 32 * 70 KB = ~2.2 MB. */
+#define CACHE_SLOTS    32
+#define PREFETCH_SPAN  8
+#define HOT_FRAMES     8   /* slot drawn within this many frames = GPU may still read it */
+#define MISSING_SLOTS  64
 #define COVER_SAVE_DIR "sd:/apps/nintendoesnt/covers"
 #define FULL_SAVE_DIR  "sd:/apps/nintendoesnt/covers_full"
 #define DISC_SAVE_DIR  "sd:/apps/nintendoesnt/covers_disc"
@@ -20,7 +26,6 @@
 typedef struct {
     char id[8];
     bool valid;
-    bool missing;
     u32  last_used;
     u8  *buf;
     GXTexObj tex;
@@ -49,7 +54,14 @@ static u8 s_loader_stack[80 * 1024] __attribute__((aligned(32)));
 static volatile bool s_stop_loader = false;
 
 static const GameLibrary *s_lib_ref = NULL;
-static volatile int s_focus_idx = 0;
+static const int *s_view_ref = NULL;
+static volatile int s_view_cnt_ref = 0;
+static volatile int s_focus_vidx = 0;
+
+/* IDs with no cover on SD. Kept out of the texture slots so they neither take
+ * texture memory nor get re-probed on the SD card every few frames. */
+static char s_missing[MISSING_SLOTS][8];
+static int  s_missing_next = 0;
 
 static lwp_t s_dl_thread = LWP_THREAD_NULL;
 static u8 s_dl_stack[64 * 1024] __attribute__((aligned(32)));
@@ -441,86 +453,137 @@ static void process_inspect_request(const char *id6) {
 
 static int find_slot_by_id_locked(const char *id6) {
     for (int i = 0; i < CACHE_SLOTS; i++) {
-        if ((s_slots[i].valid || s_slots[i].missing) && strcmp(s_slots[i].id, id6) == 0) return i;
+        if (s_slots[i].valid && strcmp(s_slots[i].id, id6) == 0) return i;
     }
     return -1;
 }
 
+static bool is_missing_locked(const char *id6) {
+    for (int i = 0; i < MISSING_SLOTS; i++) {
+        if (s_missing[i][0] && strcmp(s_missing[i], id6) == 0) return true;
+    }
+    return false;
+}
+
+static void mark_missing_locked(const char *id6) {
+    if (is_missing_locked(id6)) return;
+    snprintf(s_missing[s_missing_next], sizeof(s_missing[0]), "%.6s", id6);
+    s_missing_next = (s_missing_next + 1) % MISSING_SLOTS;
+}
+
+static void unmark_missing_locked(const char *id6) {
+    for (int i = 0; i < MISSING_SLOTS; i++) {
+        if (s_missing[i][0] && strcmp(s_missing[i], id6) == 0) s_missing[i][0] = '\0';
+    }
+}
+
 static u32 s_cur_frame_tick = 0;
 
+/* True if the slot was handed to the renderer recently enough that the GPU
+ * may still be reading its texture memory. Unsigned subtraction is wrap-safe. */
+static bool slot_is_hot_locked(int i) {
+    return (u32)(s_cur_frame_tick - s_slots[i].last_used) < HOT_FRAMES;
+}
+
+/* True if the slot holds a cover inside the current prefetch window. */
+static bool slot_is_wanted_locked(int i) {
+    const GameLibrary *lib = s_lib_ref;
+    const int *view = s_view_ref;
+    int cnt = s_view_cnt_ref;
+    if (!lib || !view || !s_slots[i].valid) return false;
+    int focus = s_focus_vidx;
+    for (int d = -PREFETCH_SPAN; d <= PREFETCH_SPAN; d++) {
+        int vi = focus + d;
+        if (vi < 0 || vi >= cnt) continue;
+        int li = view[vi];
+        if (li < 0 || li >= lib->count) continue;
+        if (strcmp(lib->items[li].id, s_slots[i].id) == 0) return true;
+    }
+    return false;
+}
+
+/* Returns a free slot, else the least-recently-drawn slot that is neither on
+ * screen nor in the prefetch window. Returns -1 if every slot is in use:
+ * the caller then skips loading instead of overwriting a visible cover. */
 static int pick_lru_slot_locked(void) {
     for (int i = 0; i < CACHE_SLOTS; i++) {
-        if (!s_slots[i].valid && !s_slots[i].missing) return i;
+        if (!s_slots[i].valid && s_slots[i].buf && !slot_is_hot_locked(i)) return i;
     }
     int best = -1;
-    u32 oldest = 0xFFFFFFFFu;
+    u32 best_age = 0;
     for (int i = 0; i < CACHE_SLOTS; i++) {
-        /* Never evict a cover slot currently being rasterized by the GX GPU! */
-        if (s_cur_frame_tick > s_slots[i].last_used && (s_cur_frame_tick - s_slots[i].last_used) < 8) {
-            continue;
-        }
-        if (s_slots[i].last_used < oldest) { oldest = s_slots[i].last_used; best = i; }
-    }
-    if (best < 0) {
-        best = 0;
-        oldest = s_slots[0].last_used;
-        for (int i = 1; i < CACHE_SLOTS; i++) {
-            if (s_slots[i].last_used < oldest) { oldest = s_slots[i].last_used; best = i; }
-        }
+        if (!s_slots[i].buf) continue;
+        if (slot_is_hot_locked(i) || slot_is_wanted_locked(i)) continue;
+        u32 age = (u32)(s_cur_frame_tick - s_slots[i].last_used);
+        if (best < 0 || age > best_age) { best_age = age; best = i; }
     }
     return best;
 }
 
-static void load_cover_into_cache(const char *id6) {
+/* Returns false if nothing could be done (cache full of visible covers). */
+static bool load_cover_into_cache(const char *id6) {
     char path[256];
     if (!find_cover_on_disk(id6, path, sizeof(path))) {
         LWP_MutexLock(s_mtx);
-        if (find_slot_by_id_locked(id6) < 0) {
-            int slot = pick_lru_slot_locked();
-            snprintf(s_slots[slot].id, sizeof(s_slots[slot].id), "%.6s", id6);
-            s_slots[slot].valid = false;
-            s_slots[slot].missing = true;
-            s_slots[slot].last_used = 0;
-        }
+        mark_missing_locked(id6);
         LWP_MutexUnlock(s_mtx);
-        return;
+        return true;
     }
+
+    /* Bail out early (before decoding) if there is nowhere safe to put it. */
+    LWP_MutexLock(s_mtx);
+    int probe = pick_lru_slot_locked();
+    LWP_MutexUnlock(s_mtx);
+    if (probe < 0) return false;
 
     int raw_len = 0;
     u8 *raw = read_file_bytes(path, 512 * 1024, &raw_len);
-    if (!raw) return;
+    if (!raw) {
+        LWP_MutexLock(s_mtx);
+        mark_missing_locked(id6);
+        LWP_MutexUnlock(s_mtx);
+        return true;
+    }
 
     int iw = 0, ih = 0, ic = 0;
     u8 *rgb = stbi_load_from_memory(raw, raw_len, &iw, &ih, &ic, 3);
     free(raw);
     if (!rgb || iw < 16 || ih < 16) {
         if (rgb) stbi_image_free(rgb);
-        return;
+        LWP_MutexLock(s_mtx);
+        mark_missing_locked(id6); /* corrupt file: don't retry every frame */
+        LWP_MutexUnlock(s_mtx);
+        return true;
     }
 
     u8 *tmp_gx = (u8 *)memalign(32, COVER_BYTES);
     if (tmp_gx) {
         scale_bilinear_rgb565(rgb, iw, ih, COVER_W, COVER_H, tmp_gx);
         LWP_MutexLock(s_mtx);
-        int slot = find_slot_by_id_locked(id6);
-        if (slot < 0) slot = pick_lru_slot_locked();
-        if (s_slots[slot].buf) {
-            memcpy(s_slots[slot].buf, tmp_gx, COVER_BYTES);
-            DCFlushRange(s_slots[slot].buf, COVER_BYTES);
-            snprintf(s_slots[slot].id, sizeof(s_slots[slot].id), "%.6s", id6);
-            s_slots[slot].valid = true;
-            s_slots[slot].missing = false;
-            s_slots[slot].last_used = 0x7FFFFFFFu;
+        if (find_slot_by_id_locked(id6) < 0) {
+            /* Re-pick under the lock: the set of hot slots may have changed
+             * while we were decoding. */
+            int slot = pick_lru_slot_locked();
+            if (slot >= 0) {
+                /* Invalidate first so the renderer can't pick this slot up
+                 * half-written, then copy, flush, and publish. */
+                s_slots[slot].valid = false;
+                memcpy(s_slots[slot].buf, tmp_gx, COVER_BYTES);
+                DCFlushRange(s_slots[slot].buf, COVER_BYTES);
+                snprintf(s_slots[slot].id, sizeof(s_slots[slot].id), "%.6s", id6);
+                s_slots[slot].last_used = s_cur_frame_tick;
+                s_slots[slot].valid = true;
+            }
         }
         LWP_MutexUnlock(s_mtx);
         free(tmp_gx);
     }
     stbi_image_free(rgb);
+    return true;
 }
 
 static void *loader_thread_fn(void *arg) {
     (void)arg;
-    static const int OFFSETS[13] = { 0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6 };
 
     while (!s_stop_loader) {
         /* Highest priority: on-demand 3D Inspect full-box + mini-disc request */
@@ -535,23 +598,32 @@ static void *loader_thread_fn(void *arg) {
         }
 
         const GameLibrary *lib = s_lib_ref;
-        int focus = s_focus_idx;
+        const int *view = s_view_ref;
+        int cnt = s_view_cnt_ref;
+        int focus = s_focus_vidx;
         bool did_work = false;
 
-        if (lib && lib->count > 0) {
-            for (int k = 0; k < 13 && !s_stop_loader && !s_insp_req_pending; k++) {
-                int idx = focus + OFFSETS[k];
-                if (idx < 0 || idx >= lib->count) continue;
-                const GameEntry *g = &lib->items[idx];
+        if (lib && view && cnt > 0) {
+            /* Walk outward from the centre in VIEW order (what is on screen). */
+            for (int k = 0; k <= 2 * PREFETCH_SPAN && !s_stop_loader && !s_insp_req_pending; k++) {
+                int off = (k == 0) ? 0 : ((k & 1) ? (k + 1) / 2 : -(k / 2));
+                int vi = focus + off;
+                if (vi < 0 || vi >= cnt) continue;
+                int li = view[vi];
+                if (li < 0 || li >= lib->count) continue;
+                const GameEntry *g = &lib->items[li];
                 if (g->fmt == FMT_DISC) continue;
 
+                char id[8];
+                snprintf(id, sizeof(id), "%.6s", g->id);
+
                 LWP_MutexLock(s_mtx);
-                int slot = find_slot_by_id_locked(g->id);
+                bool have = find_slot_by_id_locked(id) >= 0 || is_missing_locked(id);
                 LWP_MutexUnlock(s_mtx);
 
-                if (slot < 0) {
-                    load_cover_into_cache(g->id);
-                    did_work = true;
+                if (!have) {
+                    did_work = load_cover_into_cache(id);
+
                     break;
                 }
             }
@@ -605,8 +677,7 @@ static void *dl_thread_fn(void *arg) {
             if (download_gametdb_art("cover", g->id, COVER_SAVE_DIR, 512 * 1024)) {
                 LWP_MutexLock(s_mtx);
                 s_dl_status.downloaded++;
-                int sl = find_slot_by_id_locked(g->id);
-                if (sl >= 0) { s_slots[sl].valid = false; s_slots[sl].missing = false; }
+                unmark_missing_locked(g->id); /* loader will pick up the new file */
                 LWP_MutexUnlock(s_mtx);
             }
         }
@@ -638,6 +709,7 @@ void covers_init(void) {
 
     for (int i = 0; i < CACHE_SLOTS; i++) {
         s_slots[i].buf = (u8 *)memalign(32, COVER_BYTES);
+        s_slots[i].last_used = 0u - 1000u; /* long ago: not hot at startup */
         if (s_slots[i].buf) {
             memset(s_slots[i].buf, 0, COVER_BYTES);
             GX_InitTexObj(&s_slots[i].tex, s_slots[i].buf, COVER_W, COVER_H,
@@ -667,17 +739,20 @@ void covers_clear_cache(void) {
     if (s_mtx == LWP_MUTEX_NULL) return;
     LWP_MutexLock(s_mtx);
     for (int i = 0; i < CACHE_SLOTS; i++) {
+        /* Keep last_used: a slot drawn moments ago stays "hot" so the loader
+         * won't overwrite memory the GPU may still be reading. */
         s_slots[i].valid = false;
-        s_slots[i].missing = false;
         s_slots[i].id[0] = '\0';
-        s_slots[i].last_used = 0;
     }
+    memset(s_missing, 0, sizeof(s_missing));
     LWP_MutexUnlock(s_mtx);
 }
 
-void covers_update_focus(const GameLibrary *lib, int center_idx) {
+void covers_update_focus(const GameLibrary *lib, const int *view_idx, int view_cnt, int sel_vidx) {
     s_lib_ref = lib;
-    s_focus_idx = center_idx;
+    s_view_ref = view_idx;
+    s_view_cnt_ref = view_cnt;
+    s_focus_vidx = sel_vidx;
 }
 
 GXTexObj *covers_get_tex(const GameEntry *game, u32 frame_tick) {

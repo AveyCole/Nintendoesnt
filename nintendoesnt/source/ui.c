@@ -641,7 +641,7 @@ void ui_run(void) {
 
             cur_scroll += ((f32)sel_vidx - cur_scroll) * 0.22f;
             if (fabsf((f32)sel_vidx - cur_scroll) < 0.005f) cur_scroll = (f32)sel_vidx;
-            if (s_view_cnt > 0) covers_update_focus(lib, s_view_idx[sel_vidx]);
+            if (s_view_cnt > 0) covers_update_focus(lib, s_view_idx, s_view_cnt, sel_vidx);
 
             /* RENDER OG WII COVER FLOW FRAME */
             gfx_begin_frame();
