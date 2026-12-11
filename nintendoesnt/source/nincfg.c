@@ -1,4 +1,5 @@
 #include "nincfg.h"
+#include "cheats.h"
 #include "covers.h"
 #include "online.h"
 #include "sound.h"
@@ -374,6 +375,7 @@ bool nincfg_launch_nintendont(const NIN_CFG *launch_cfg_in, const GameEntry *gam
 
     // Cleanly shut down CoverFlow worker threads, audio, storage, controllers, and video
     sound_shutdown();
+    cheats_shutdown();
     online_shutdown();
     covers_shutdown();
     games_unmount_storage(lib);

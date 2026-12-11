@@ -2,7 +2,7 @@
 <app version="1">
   <name>Nintendoesn't</name>
   <coder>AveyCole (Fork of FIX94/Nintendont)</coder>
-  <version>4.0.0</version>
+  <version>4.1.0</version>
   <release_date>20261211120000</release_date>
   <short_description>An improved fork of Nintendon't</short_description>
   <long_description>An improved fork of Nintendon't with:
@@ -10,6 +10,7 @@
 - 3D Orbiting Ring main navigation (games orbit around the spinning GameCube!) + minimalist IPL Cover Flow toggle ([-])
 - 360-degree Interactive 3D Case Inspect (Full Back/Spine/Front art + sliding spinning Mini-Disc)
 - Built-in Nintendoesn't Online &amp; BBA Multiplayer Hub with Live Room Browser &amp; 4-Letter Room Codes
+- Built-in Gecko Cheat Manager: download .txt cheats over Wi-Fi, toggle checkboxes on-screen, and compile .gct files on Wii
 - 1-Click BBA Helper Cheats (1080 Avalanche stability + PSO US-QWERTY keyboard) &amp; Network Profile selector
 - Optional Wii Home Menu Forwarder Channel (NDNT WAD, IOS58 + AHBPROT) &amp; In-Game Exit Return
 - Wiimote IR Motion Pointer + Accelerometer Case Spin + Floating A-Z Letter Jump

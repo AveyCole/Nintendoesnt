@@ -4,6 +4,7 @@
 #include "covers.h"
 #include "nincfg.h"
 #include "profiles.h"
+#include "cheats.h"
 #include "online.h"
 #include "sound.h"
 
@@ -36,6 +37,7 @@ typedef enum {
     SCR_SETTINGS,
     SCR_DISC_PICK,
     SCR_ONLINE,
+    SCR_CHEATS,
     SCR_TEXT_EDIT
 } AppScreen;
 
@@ -78,6 +80,24 @@ static f32  s_cur_x = 320.0f;
 static f32  s_cur_y = 240.0f;
 static bool s_ir_seen = false;
 
+/* Edge-trigger + smooth hold-repeat for GameCube analog stick & D-Pad menu nav */
+static int s_rep_up = 0, s_rep_down = 0, s_rep_left = 0, s_rep_right = 0;
+
+static bool dir_pulse(bool raw_down, bool raw_held, int *rep) {
+    if (raw_down) {
+        *rep = 1;
+        return true;
+    }
+    if (raw_held) {
+        (*rep)++;
+        if (*rep == 1) return true; /* Analog stick crossed threshold -> immediate pulse! */
+        if (*rep >= 16 && ((*rep - 16) % 6) == 0) return true;
+        return false;
+    }
+    *rep = 0;
+    return false;
+}
+
 static void read_inputs(InputState *in, bool ir_enabled) {
     memset(in, 0, sizeof(*in));
     WPAD_ScanPads();
@@ -90,15 +110,20 @@ static void read_inputs(InputState *in, bool ir_enabled) {
     s8  gx = PAD_StickX(0);
     s8  gy = PAD_StickY(0);
 
-    in->left_down  = (wd & (WPAD_BUTTON_LEFT  | WPAD_CLASSIC_BUTTON_LEFT))  || (gd & PAD_BUTTON_LEFT);
-    in->right_down = (wd & (WPAD_BUTTON_RIGHT | WPAD_CLASSIC_BUTTON_RIGHT)) || (gd & PAD_BUTTON_RIGHT);
-    in->up_down    = (wd & (WPAD_BUTTON_UP    | WPAD_CLASSIC_BUTTON_UP))    || (gd & PAD_BUTTON_UP);
-    in->down_down  = (wd & (WPAD_BUTTON_DOWN  | WPAD_CLASSIC_BUTTON_DOWN))  || (gd & PAD_BUTTON_DOWN);
+    bool raw_ld = (wd & (WPAD_BUTTON_LEFT  | WPAD_CLASSIC_BUTTON_LEFT))  || (gd & PAD_BUTTON_LEFT);
+    bool raw_rd = (wd & (WPAD_BUTTON_RIGHT | WPAD_CLASSIC_BUTTON_RIGHT)) || (gd & PAD_BUTTON_RIGHT);
+    bool raw_ud = (wd & (WPAD_BUTTON_UP    | WPAD_CLASSIC_BUTTON_UP))    || (gd & PAD_BUTTON_UP);
+    bool raw_dd = (wd & (WPAD_BUTTON_DOWN  | WPAD_CLASSIC_BUTTON_DOWN))  || (gd & PAD_BUTTON_DOWN);
 
-    in->left_held  = (wh & (WPAD_BUTTON_LEFT  | WPAD_CLASSIC_BUTTON_LEFT))  || (gh & PAD_BUTTON_LEFT)  || (gx < -40);
-    in->right_held = (wh & (WPAD_BUTTON_RIGHT | WPAD_CLASSIC_BUTTON_RIGHT)) || (gh & PAD_BUTTON_RIGHT) || (gx > 40);
-    in->up_held    = (wh & (WPAD_BUTTON_UP    | WPAD_CLASSIC_BUTTON_UP))    || (gh & PAD_BUTTON_UP)    || (gy > 40);
-    in->down_held  = (wh & (WPAD_BUTTON_DOWN  | WPAD_CLASSIC_BUTTON_DOWN))  || (gh & PAD_BUTTON_DOWN)  || (gy < -40);
+    in->left_held  = (wh & (WPAD_BUTTON_LEFT  | WPAD_CLASSIC_BUTTON_LEFT))  || (gh & PAD_BUTTON_LEFT)  || (gx < -45);
+    in->right_held = (wh & (WPAD_BUTTON_RIGHT | WPAD_CLASSIC_BUTTON_RIGHT)) || (gh & PAD_BUTTON_RIGHT) || (gx > 45);
+    in->up_held    = (wh & (WPAD_BUTTON_UP    | WPAD_CLASSIC_BUTTON_UP))    || (gh & PAD_BUTTON_UP)    || (gy > 45);
+    in->down_held  = (wh & (WPAD_BUTTON_DOWN  | WPAD_CLASSIC_BUTTON_DOWN))  || (gh & PAD_BUTTON_DOWN)  || (gy < -45);
+
+    in->left_down  = dir_pulse(raw_ld, in->left_held,  &s_rep_left);
+    in->right_down = dir_pulse(raw_rd, in->right_held, &s_rep_right);
+    in->up_down    = dir_pulse(raw_ud, in->up_held,    &s_rep_up);
+    in->down_down  = dir_pulse(raw_dd, in->down_held,  &s_rep_down);
 
     in->a      = (wd & (WPAD_BUTTON_A     | WPAD_CLASSIC_BUTTON_A))     || (gd & PAD_BUTTON_A);
     in->a_held = (wh & (WPAD_BUTTON_A     | WPAD_CLASSIC_BUTTON_A))     || (gh & PAD_BUTTON_A);
@@ -483,7 +508,6 @@ void ui_run(void) {
     int sel_vidx     = 0;
     f32 cur_scroll   = 0.0f;
     u32 frame        = 0;
-    int hold_frames  = 0;
     int set_row      = 0;
     int gopt_row     = 0;
     int disc_sel     = 0;
@@ -513,6 +537,14 @@ void ui_run(void) {
 
     GameProfile edit_prof;
     profiles_defaults(&edit_prof);
+
+    /* Built-in Gecko Cheat Manager state (heap-allocated once so stack stays tiny!) */
+    CheatList *cheat_list = (CheatList *)calloc(1, sizeof(CheatList));
+    int  cheat_sel        = 0;
+    int  cheat_scroll     = 0;
+    bool cheat_on_btns    = false;
+    int  cheat_btn_idx    = 0;
+    bool cheat_dl_was_run = false;
 
     /* 3D Case Inspect state */
     f32 insp_rot_y      = 0.0f;
@@ -632,20 +664,11 @@ void ui_run(void) {
                 }
             }
 
-            /* Standard D-Pad / Stick navigation */
+            /* Standard D-Pad / Stick navigation (hold-repeat handled cleanly by dir_pulse) */
             if (in.left_down || in.right_down) {
-                hold_frames = 0;
                 if (in.left_down  && sel_vidx > 0) sel_vidx--;
                 if (in.right_down && sel_vidx < s_view_cnt - 1) sel_vidx++;
                 err_msg[0] = '\0';
-            } else if (in.left_held || in.right_held) {
-                hold_frames++;
-                if (hold_frames >= 14 && (hold_frames % 4) == 0) {
-                    if (in.left_held  && sel_vidx > 0) sel_vidx--;
-                    if (in.right_held && sel_vidx < s_view_cnt - 1) sel_vidx++;
-                }
-            } else {
-                hold_frames = 0;
             }
 
             /* D-Pad Up / Down = A-Z Letter Jump with floating GameCube IPL letter callout! */
@@ -963,17 +986,17 @@ void ui_run(void) {
         /* ============================================================== */
         if (screen == SCR_GAME_OPTS) {
             GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
-            const int GOPT_ROWS = 14;
+            const int GOPT_ROWS = 15;
 
             if (in.up_down)   { gopt_row = (gopt_row + GOPT_ROWS - 1) % GOPT_ROWS; sound_play(SFX_SLIDE); }
             if (in.down_down) { gopt_row = (gopt_row + 1) % GOPT_ROWS; sound_play(SFX_SLIDE); }
 
-            f32 px = 48, py = 20, pw = 544, ph = 440;
-            f32 ry0 = py + 42;
+            f32 px = 48, py = 18, pw = 544, ph = 444;
+            f32 ry0 = py + 38;
             bool ir_click = false;
             if (in.ir_valid) {
                 for (int r = 0; r < GOPT_ROWS; r++) {
-                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)r * 26.0f, pw - 28, 24)) {
+                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)r * 24.8f, pw - 28, 23)) {
                         gopt_row = r;
                         if (in.a) ir_click = true;
                     }
@@ -1000,6 +1023,18 @@ void ui_run(void) {
                     case 10: edit_prof.bba_profile  = ((edit_prof.bba_profile + 1 + dir + 4) % 4) - 1; break;
                     case 11: edit_prof.cheats       = ((edit_prof.cheats + 1 + dir + 3) % 3) - 1; break;
                     case 12:
+                        if ((in.a || ir_click) && cheat_list) {
+                            cheats_load(g, cheat_list);
+                            cheat_sel = 0;
+                            cheat_scroll = 0;
+                            cheat_on_btns = (cheat_list->count == 0);
+                            cheat_btn_idx = 0;
+                            cheat_dl_was_run = false;
+                            screen = SCR_CHEATS;
+                            continue;
+                        }
+                        break;
+                    case 13:
                         if (in.a || ir_click) {
                             if (online_has_builtin_cheat(g->id)) {
                                 if (online_install_bba_cheat(g, toast_msg, sizeof(toast_msg))) {
@@ -1012,7 +1047,7 @@ void ui_run(void) {
                             toast_frames = 150;
                         }
                         break;
-                    case 13:
+                    case 14:
                         if (in.a || ir_click) {
                             profiles_defaults(&edit_prof);
                             profiles_delete(g->id);
@@ -1040,11 +1075,11 @@ void ui_run(void) {
             gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 155));
 
             gfx_ipl_panel(px, py, pw, ph, 12.0f);
-            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 32, 10.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 30, 10.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
 
             char hdr[84];
             snprintf(hdr, sizeof(hdr), "GAME PROFILE [%.6s]: %.30s", g->id, g->name);
-            gfx_text_clipped(px + 14, py + 12, pw - 28, 1.12f, IPL_WHITE, hdr);
+            gfx_text_clipped(px + 14, py + 11, pw - 28, 1.12f, IPL_WHITE, hdr);
 
             char cheat_lbl[40], action_lbl[48], ipl_lbl[40];
             snprintf(cheat_lbl, sizeof(cheat_lbl), "OCARINA CHEATS (%s)", g->has_cheat ? "GCT OK" : "NO GCT");
@@ -1055,7 +1090,7 @@ void ui_run(void) {
             }
             snprintf(ipl_lbl, sizeof(ipl_lbl), "GC BIOS INTRO (%s)", lib->has_ipl_bios ? "IPL OK" : "NO IPL");
 
-            const char *glabels[14] = {
+            const char *glabels[15] = {
                 "STAR AS FAVORITE (*)",
                 "VIDEO MODE OVERRIDE",
                 "SHARP CRT (DEFLICKER OFF)",
@@ -1068,15 +1103,16 @@ void ui_run(void) {
                 "BBA EMULATION (LAN / ONLINE)",
                 "BBA WII NETWORK PROFILE",
                 cheat_lbl,
+                "MANAGE / DOWNLOAD CHEATS (GECKO)",
                 action_lbl,
                 "RESET GAME TO GLOBAL DEFAULTS"
             };
 
             for (int r = 0; r < GOPT_ROWS; r++) {
-                f32 ry = ry0 + (f32)r * 26.0f;
+                f32 ry = ry0 + (f32)r * 24.8f;
                 bool sel = (r == gopt_row);
-                gfx_ipl_button(px + 14, ry, pw - 28, 24, 8.0f, sel, sel, sel && r == 12);
-                gfx_text_shadow(px + 24, ry + 8, 0.95f, sel ? IPL_WHITE : IPL_SILVER, glabels[r]);
+                gfx_ipl_button(px + 14, ry, pw - 28, 22.5f, 8.0f, sel, sel, sel && (r == 12 || r == 13));
+                gfx_text_shadow(px + 24, ry + 7, 0.94f, sel ? IPL_WHITE : IPL_SILVER, glabels[r]);
 
                 const char *val = "";
                 bool custom = false;
@@ -1092,23 +1128,24 @@ void ui_run(void) {
                 else if (r == 9)  { val = tri_label(edit_prof.bba_emu, "ON", "OFF"); custom = (edit_prof.bba_emu != OVR_GLOBAL); }
                 else if (r == 10) { val = net_prof_label(edit_prof.bba_profile, true); custom = (edit_prof.bba_profile >= 0); }
                 else if (r == 11) { val = tri_label(edit_prof.cheats, "ON", "OFF"); custom = (edit_prof.cheats != OVR_GLOBAL); }
-                else if (r == 12 && !online_has_builtin_cheat(g->id) && g->has_save) {
+                else if (r == 12) { val = "OPEN [A] >"; custom = true; }
+                else if (r == 13 && !online_has_builtin_cheat(g->id) && g->has_save) {
                     static char sb[24];
                     snprintf(sb, sizeof(sb), "%u KB", (unsigned)g->save_kb);
                     val = sb; custom = true;
                 }
 
                 if (val[0]) {
-                    f32 vw = gfx_text_width(0.95f, val);
-                    gfx_text_shadow(px + pw - vw - 24, ry + 8, 0.95f,
+                    f32 vw = gfx_text_width(0.94f, val);
+                    gfx_text_shadow(px + pw - vw - 24, ry + 7, 0.94f,
                                     custom ? IPL_GREEN : IPL_MUTED, val);
                 }
             }
 
             if (toast_frames > 0) {
-                gfx_text_center(320, py + ph - 30, 0.95f, IPL_GREEN, toast_msg);
+                gfx_text_center(320, py + ph - 28, 0.92f, IPL_GREEN, toast_msg);
             }
-            gfx_text_center(320, py + ph - 15, 0.92f, IPL_MUTED,
+            gfx_text_center(320, py + ph - 14, 0.92f, IPL_MUTED,
                             "[U/D] Select   [A/L/R] Change   [B/1] Save Profile & Back");
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
@@ -1165,8 +1202,8 @@ void ui_run(void) {
                     case 7: ncfg.VideoScale = (signed char)next_width_val(ncfg.VideoScale, false, dir); break;
                     case 8: ncfg.Config ^= NIN_CFG_FORCE_WIDE; break;
                     case 9: ncfg.Config ^= NIN_CFG_SKIP_IPL; break;
-                    case 10: ncfg.Config ^= NIN_CFG_BBA_EMU; break;
-                    case 11: ncfg.NetworkProfile = (u8)((ncfg.NetworkProfile + (dir < 0 ? 2 : 1)) % 3); break;
+                    case 10: ncfg.Config ^= NIN_CFG_CHEATS; break;
+                    case 11: ncfg.Config ^= NIN_CFG_BBA_EMU; break;
                     case 12:
                         prefs.exit_target = (prefs.exit_target + (dir < 0 ? 2 : 1)) % 3;
                         prefs_save(&prefs);
@@ -1221,8 +1258,8 @@ void ui_run(void) {
                 "VIDEO WIDTH (CRT SCALE)",
                 "FORCE WIDESCREEN (16:9)",
                 ipl_row,
+                "OCARINA / GECKO CHEATS (GLOBAL)",
                 "BBA EMULATION (LAN / ONLINE)",
-                "BBA WII NETWORK PROFILE",
                 "IN-GAME EXIT RETURN TARGET",
                 "DOWNLOAD MISSING COVERS (GAMETDB)",
                 "BACKUP ALL SAVES -> SD:/saves_backup"
@@ -1248,8 +1285,8 @@ void ui_run(void) {
                     else if (r == 7)  { is_on = (ncfg.VideoScale > 0); val = width_label(ncfg.VideoScale); }
                     else if (r == 8)  { is_on = (ncfg.Config & NIN_CFG_FORCE_WIDE) != 0; val = is_on ? "ON" : "OFF"; }
                     else if (r == 9)  { is_on = (ncfg.Config & NIN_CFG_SKIP_IPL) == 0;   val = is_on ? "PLAY INTRO" : "SKIP"; }
-                    else if (r == 10) { is_on = (ncfg.Config & NIN_CFG_BBA_EMU) != 0;    val = is_on ? "ON" : "OFF"; }
-                    else if (r == 11) { is_on = true; val = net_prof_label(ncfg.NetworkProfile, false); }
+                    else if (r == 10) { is_on = (ncfg.Config & NIN_CFG_CHEATS) != 0;     val = is_on ? "ON" : "OFF"; }
+                    else if (r == 11) { is_on = (ncfg.Config & NIN_CFG_BBA_EMU) != 0;    val = is_on ? "ON" : "OFF"; }
                     else if (r == 12) { is_on = (prefs.exit_target != EXIT_HBC); val = exit_target_label(prefs.exit_target); }
 
                     f32 vw = gfx_text_width(0.94f, val);
@@ -1528,7 +1565,190 @@ void ui_run(void) {
         }
 
         /* ============================================================== */
-        /* 7. GAMECUBE IPL ON-SCREEN KEYBOARD MODAL                       */
+        /* 7. BUILT-IN GECKO CHEAT MANAGER (.TXT DOWNLOADER + .GCT BUILD) */
+        /* ============================================================== */
+        if (screen == SCR_CHEATS && cheat_list) {
+            GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
+            CheatDlStatus cdl;
+            cheats_get_dl_status(&cdl);
+
+            /* Auto-reload list the moment Wi-Fi download finishes! */
+            if (cdl.running) {
+                cheat_dl_was_run = true;
+            } else if (cheat_dl_was_run) {
+                cheat_dl_was_run = false;
+                if (cdl.done_ok) {
+                    cheats_load(g, cheat_list);
+                    cheat_sel = 0;
+                    cheat_scroll = 0;
+                    cheat_on_btns = (cheat_list->count == 0);
+                    sound_play(SFX_SELECT);
+                }
+                snprintf(toast_msg, sizeof(toast_msg), "%.90s", cdl.status_msg);
+                toast_frames = 150;
+            }
+
+            if (cheat_list->count == 0) cheat_on_btns = true;
+
+            const int VIS_ROWS = 11;
+            if (cheat_on_btns) {
+                if (in.left_down)  { cheat_btn_idx = (cheat_btn_idx + 2) % 3; sound_play(SFX_SLIDE); }
+                if (in.right_down) { cheat_btn_idx = (cheat_btn_idx + 1) % 3; sound_play(SFX_SLIDE); }
+                if (in.up_down && cheat_list->count > 0) {
+                    cheat_on_btns = false;
+                    sound_play(SFX_SLIDE);
+                }
+            } else if (cheat_list->count > 0) {
+                if (in.up_down) {
+                    if (cheat_sel > 0) cheat_sel--;
+                    else { cheat_on_btns = true; cheat_btn_idx = 1; }
+                    sound_play(SFX_SLIDE);
+                }
+                if (in.down_down) {
+                    if (cheat_sel < cheat_list->count - 1) cheat_sel++;
+                    else { cheat_on_btns = true; cheat_btn_idx = 1; }
+                    sound_play(SFX_SLIDE);
+                }
+                if (in.left_down)  { cheat_sel -= VIS_ROWS; if (cheat_sel < 0) cheat_sel = 0; sound_play(SFX_SLIDE); }
+                if (in.right_down) { cheat_sel += VIS_ROWS; if (cheat_sel >= cheat_list->count) cheat_sel = cheat_list->count - 1; sound_play(SFX_SLIDE); }
+                if (cheat_sel < cheat_scroll) cheat_scroll = cheat_sel;
+                if (cheat_sel >= cheat_scroll + VIS_ROWS) cheat_scroll = cheat_sel - VIS_ROWS + 1;
+            }
+
+            f32 px = 46, py = 20, pw = 548, ph = 440;
+            f32 ry0 = py + 58;
+            f32 btn_y = py + ph - 52;
+            f32 btn_w = (pw - 32.0f - 16.0f) / 3.0f;
+
+            bool ir_toggle = false;
+            int  act_btn   = -1;
+            if (in.ir_valid) {
+                for (int r = 0; r < VIS_ROWS; r++) {
+                    int idx = cheat_scroll + r;
+                    if (idx >= cheat_list->count) break;
+                    if (pt_in(in.ir_x, in.ir_y, px + 16, ry0 + (f32)r * 28.0f, pw - 32, 26)) {
+                        cheat_on_btns = false;
+                        cheat_sel = idx;
+                        if (in.a) ir_toggle = true;
+                    }
+                }
+                for (int b = 0; b < 3; b++) {
+                    if (pt_in(in.ir_x, in.ir_y, px + 16 + (f32)b * (btn_w + 8.0f), btn_y, btn_w, 28)) {
+                        cheat_on_btns = true;
+                        cheat_btn_idx = b;
+                        if (in.a) act_btn = b;
+                    }
+                }
+            }
+
+            if (in.a && cheat_on_btns && act_btn < 0) {
+                act_btn = cheat_btn_idx;
+            } else if ((in.a && !cheat_on_btns && act_btn < 0) || ir_toggle) {
+                if (cheat_list->count > 0 && cheat_sel < cheat_list->count) {
+                    cheat_list->items[cheat_sel].enabled = !cheat_list->items[cheat_sel].enabled;
+                    sound_play(SFX_SELECT);
+                }
+            }
+
+            if (in.one || act_btn == 0) {
+                /* Download .txt cheats over Wi-Fi */
+                if (!cdl.running) {
+                    cheats_start_download(g);
+                    sound_play(SFX_SELECT);
+                }
+            } else if (in.plus || act_btn == 1) {
+                /* Compile enabled cheats -> /codes/<ID6>.gct */
+                if (cheats_compile_gct(g, cheat_list, toast_msg, sizeof(toast_msg))) {
+                    int en = 0;
+                    for (int i = 0; i < cheat_list->count; i++) if (cheat_list->items[i].enabled) en++;
+                    g->has_cheat = (en > 0);
+                    if (en > 0) edit_prof.cheats = OVR_ON;
+                    sound_play(SFX_FAV);
+                }
+                toast_frames = 150;
+            } else if (in.two || act_btn == 2) {
+                /* Clear all checkboxes */
+                for (int i = 0; i < cheat_list->count; i++) cheat_list->items[i].enabled = false;
+                sound_play(SFX_BACK);
+                snprintf(toast_msg, sizeof(toast_msg), "Unchecked all cheats (press [+] Save GCT to apply)");
+                toast_frames = 100;
+            } else if (in.b) {
+                sound_play(SFX_BACK);
+                screen = SCR_GAME_OPTS;
+                continue;
+            }
+
+            int enabled_cnt = 0;
+            for (int i = 0; i < cheat_list->count; i++) if (cheat_list->items[i].enabled) enabled_cnt++;
+
+            gfx_begin_frame();
+            gfx_ipl_backdrop(frame);
+            if (vmode == VIEW_IPL_RING) draw_ipl_orbit_ring(lib, cur_scroll, frame, cube_ry, cube_rx);
+            else draw_ipl_coverflow(lib, cur_scroll, frame, cube_ry, cube_rx);
+            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 165));
+
+            gfx_ipl_panel(px, py, pw, ph, 14.0f);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 34, 12.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+
+            char chdr[84];
+            snprintf(chdr, sizeof(chdr), "GECKO CHEATS [%.6s]  (%d / %d ON)",
+                     g->id, enabled_cnt, cheat_list->count);
+            gfx_text_shadow(px + 16, py + 13, 1.12f, IPL_WHITE, chdr);
+
+            /* Status / Download progress strip */
+            gfx_wii_rounded_rect(px + 16, py + 39, pw - 32, 16, 6.0f, RGBA(18, 16, 52, 235), RGBA(12, 10, 38, 235));
+            const char *sline = cdl.running ? cdl.status_msg
+                              : (toast_frames > 0 ? toast_msg : (cheat_list->has_txt ? "Loaded /txtcodes/ - Check codes & press [+] Save GCT" : "No .txt cheat list yet - Press [1] Download via Wi-Fi!"));
+            gfx_text_clipped(px + 24, py + 43, pw - 48, 0.88f, cdl.running ? IPL_AMBER : IPL_CYAN, sline);
+
+            if (cheat_list->count == 0) {
+                gfx_wii_rounded_rect(px + 24, ry0 + 36, pw - 48, 130, 10.0f, RGBA(18, 14, 48, 225), RGBA(10, 8, 30, 235));
+                gfx_wii_rounded_outline(px + 24, ry0 + 36, pw - 48, 130, 10.0f, 1.2f, RGBA(110, 96, 200, 195));
+                gfx_text_center(320, ry0 + 62, 1.15f, IPL_LAVENDER, "NO CHEAT LIST FOUND ON SD/USB");
+                gfx_text_center(320, ry0 + 92, 0.94f, IPL_SILVER, "Press [1] (or click DOWNLOAD WI-FI) to fetch");
+                gfx_text_center(320, ry0 + 112, 0.94f, IPL_CYAN, "Gecko codes from codes.rc24.xyz automatically!");
+                gfx_text_center(320, ry0 + 136, 0.86f, IPL_MUTED, "Or place your own file at sd:/txtcodes/<GAMEID>.txt");
+            } else {
+                for (int r = 0; r < VIS_ROWS; r++) {
+                    int idx = cheat_scroll + r;
+                    if (idx >= cheat_list->count) break;
+                    const CheatItem *it = &cheat_list->items[idx];
+                    f32 ry = ry0 + (f32)r * 28.0f;
+                    bool sel = (!cheat_on_btns && idx == cheat_sel);
+                    gfx_ipl_button(px + 16, ry, pw - 32, 26, 7.0f, sel, sel, false);
+
+                    gfx_text_shadow(px + 24, ry + 9, 0.95f,
+                                    it->enabled ? IPL_GREEN : IPL_MUTED,
+                                    it->enabled ? "[X]" : "[ ]");
+                    gfx_text_clipped(px + 58, ry + 9, pw - 134, 0.94f,
+                                     sel ? IPL_WHITE : (it->enabled ? IPL_GREEN : IPL_SILVER), it->name);
+
+                    char lcnt[16];
+                    snprintf(lcnt, sizeof(lcnt), "%dL", it->word_cnt / 2);
+                    f32 lw = gfx_text_width(0.88f, lcnt);
+                    gfx_text_shadow(px + pw - lw - 24, ry + 9, 0.88f, IPL_MUTED, lcnt);
+                }
+            }
+
+            /* Bottom 3 Action Pills (fully navigable with D-Pad / GC Stick / IR!) */
+            const char *cbl[3] = { "[1] DOWNLOAD WI-FI", "[+] SAVE & BUILD GCT", "[2] CLEAR ALL" };
+            for (int b = 0; b < 3; b++) {
+                f32 bx = px + 16.0f + (f32)b * (btn_w + 8.0f);
+                bool sel = (cheat_on_btns && cheat_btn_idx == b);
+                bool hov = in.ir_valid && pt_in(in.ir_x, in.ir_y, bx, btn_y, btn_w, 28);
+                gfx_ipl_button(bx, btn_y, btn_w, 28, 9.0f, sel || hov, sel || hov, sel || (b == 1 && !cheat_on_btns));
+                gfx_text_center(bx + btn_w * 0.5f, btn_y + 10, 0.90f, (sel || hov || b == 1) ? IPL_WHITE : IPL_SILVER, cbl[b]);
+            }
+
+            gfx_text_center(320, py + ph - 16, 0.88f, IPL_MUTED,
+                            "[U/D] Scroll  [L/R] Page  [A] Toggle  [+] Save GCT  [1] Wi-Fi  [B] Back");
+            if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
+            gfx_end_frame();
+            continue;
+        }
+
+        /* ============================================================== */
+        /* 8. GAMECUBE IPL ON-SCREEN KEYBOARD MODAL                       */
         /* ============================================================== */
         if (screen == SCR_TEXT_EDIT) {
             int row = kb_idx / 10;
@@ -1623,8 +1843,10 @@ void ui_run(void) {
     }
 
     sound_shutdown();
+    cheats_shutdown();
     online_shutdown();
     covers_shutdown();
     games_unmount_storage(lib);
+    if (cheat_list) free(cheat_list);
     free(lib);
 }

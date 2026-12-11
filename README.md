@@ -2,17 +2,22 @@
 
 [Support on Ko-fi](https://ko-fi.com/aveycole) | [Buy Me a Coffee](https://buymeacoffee.com/aveycole)
 
-**An OG Wii-styled 60 FPS 3D Cover Flow, Online BBA Multiplayer, Per-Game Profile & 4:3 CRT-tuned fork of [FIX94/Nintendont](https://github.com/FIX94/Nintendont).**
+**A GameCube IPL BIOS-styled 60 FPS 3D Orbit Ring & Cover Flow, Built-In Gecko Cheat Manager, Online BBA Multiplayer, Per-Game Profile & 4:3 CRT-tuned fork of [FIX94/Nintendont](https://github.com/FIX94/Nintendont).**
 
 > *"Does what Nintendont doesn't."*
 
-**Nintendoesn't v3.0** is a **100% standalone, single-`boot.dol` drop-in replacement** for Nintendont — no separate `/apps/Nintendont/` installation needed! It wraps a custom-patched Nintendont GameCube kernel directly inside `boot.dol` with an authentic **OG Wii System Menu visual interface**, **built-in Online BBA Multiplayer + Bridgeless Wii-to-Wii UDP LAN Relay**, and an installable **Wii Home Menu Forwarder Channel (`NDNT`)**.
+**Nintendoesn't v4.1** is a **100% standalone, single-`boot.dol` drop-in replacement** for Nintendont — no separate `/apps/Nintendont/` installation needed! It embeds the official FIX94 Nintendont core directly inside `boot.dol` with a **GameCube IPL BIOS cosmic indigo visual interface**, **built-in Gecko/Ocarina Cheat Manager & Wi-Fi Downloader**, **Online BBA Multiplayer Hub**, and an installable **Wii Home Menu Forwarder Channel (`NDNT`)**.
 
 ---
 
-## What's New in Nintendoesn't v3.0
+## What's New in Nintendoesn't v4.1
 
-- **Authentic OG Wii System Menu Visual Design** — Luminous porcelain-white & cool silver backdrop with classic Wii horizontal pinstripes, glossy rounded pill buttons, frosted glass modal cards, glowing **Wii Cyan (`#00A8E8`)** highlights, OG Wii white/cyan IR pointer, and reflective gallery Cover Flow floor.
+- **Built-In Gecko / Ocarina Cheat Manager (`[1]` Game Profile → `MANAGE / DOWNLOAD CHEATS`)**:
+  - **1-Click Wi-Fi Cheat Downloader** — Fetches standard Gecko `.txt` cheat lists directly on the Wii (`https://codes.rc24.xyz/txt.php?txt=<ID6>`) and saves them to `/txtcodes/<ID6>.txt`.
+  - **Interactive Cheat Toggle List** — Enable or disable individual codes with full **D-Pad, GameCube Analog Stick, and Wiimote IR** navigation (including selectable bottom action buttons: `DOWNLOAD WI-FI`, `APPLY & SAVE .GCT`, `DISABLE ALL`).
+  - **Automatic `.gct` Compiler** — Compiles selected codes straight to `/codes/<ID6>.gct`, remembers your selections per game, and automatically enables Ocarina cheats when launching.
+- **GameCube IPL BIOS Visual Design (`v4.0+`)** — Deep cosmic indigo void, animated perspective floor grid, spinning 3D translucent GameCube with glowing lavender inner core, default **3D Orbital Ring** view around the cube, and toggleable **IPL Cover Flow** (`-` / GC `L`).
+- **Full D-Pad & GameCube Analog Stick Navigation** — Smooth edge-trigger + hold-repeat across every menu, modal, cheat list, and action button bar.
 - **Built-In Nintendoesn't Online & BBA Multiplayer Hub (`[2] ONLINE`)**:
   - Full **Broadband Adapter (BBA) Emulation** & **Wii Network Profile (Slot 1/2/3)** toggles globally and per-game.
   - Auto-detects all 6 native GameCube BBA titles (`[BBA LAN]` / `[BBA NET]` badges + `BBA` filter tab): *Mario Kart: Double Dash!!*, *Kirby Air Ride*, *1080° Avalanche*, *Phantasy Star Online Ep. I & II*, *PSO Ep. III*, and *Homeland*.
@@ -75,8 +80,8 @@
 | **`Up` / `Down`** *(or click A–Z bar)* | Jump to Previous / Next Starting Letter (`# A–Z`) |
 | **`A`** *(or click `[A] PLAY`)* | Launch Game *(opens Disc 1 / Disc 2 picker on 2-disc games)* |
 | **`+`** *(GC `R`)* | Open **360° 3D Case Inspect** (`A` Flip 180°, `Left/Right/Tilt` Spin, `2` Slide Disc) |
-| **`-`** *(GC `L`)* | Cycle Filter (`ALL` → `*FAV` → `REC` → `2-DC` → `BBA` → `SAVE`) |
-| **`1`** *(GC `X`)* | **Per-Game Profile**, BBA Settings, 1-Click BBA Cheat & Save Backup |
+| **`-`** *(GC `L`)* | Toggle View Mode (**IPL Ring** ↔ **IPL Cover Flow**) |
+| **`1`** *(GC `X`)* | **Per-Game Profile**, **Gecko Cheat Manager**, BBA Settings & Save Backup |
 | **`2`** *(GC `Y`)* | **Nintendoesn't Online / BBA Multiplayer Hub** |
 | **`B`** | **Wii Options** (Global Settings, Download Covers, Backup All Saves) |
 | **`HOME`** *(GC `Start`)* | Exit to Wii Menu / Homebrew Channel |
