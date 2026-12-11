@@ -1,5 +1,7 @@
 # Nintendoesn't
 
+[Support on Ko-fi](https://ko-fi.com/aveycole) | [Buy Me a Coffee](https://buymeacoffee.com/aveycole)
+
 **An OG Wii-styled 60 FPS 3D Cover Flow, Online BBA Multiplayer, Per-Game Profile & 4:3 CRT-tuned fork of [FIX94/Nintendont](https://github.com/FIX94/Nintendont).**
 
 > *"Does what Nintendont doesn't."*
@@ -87,3 +89,12 @@
 - **Nintendoesn't Standalone DOL (`nintendoesnt/`):** `make -C nintendoesnt` (automatically injects `kernel.zip` via `patch_kernel.py` and builds `nintendoesnt/boot.dol`)
 - **Home Menu Forwarder DOL (`forwarder/`):** `make -C forwarder`
 - **Lobby & UDP Relay Server (`server/`):** `python server/nintendoesnt_server.py --self-test`
+
+## Support
+<p align="center">
+  <img src="assets/cheddar-butt.jpg" width="260" alt="Gray and white cat yawning among dry oak leaves"><br>
+  <em>Cheddar Butt</em>
+</p>
+<p align="center">
+  <a href="https://ko-fi.com/aveycole">Support on Ko-fi</a> | <a href="https://buymeacoffee.com/aveycole">Buy Me a Coffee</a>
+</p>
