@@ -19,6 +19,7 @@ Usage:
 
 import argparse
 import http.server
+import os
 import socket
 import socketserver
 import struct
@@ -177,11 +178,16 @@ class RelayState:
                 pass
 
 
-def run_udp_relay(state: RelayState, host: str, udp_port: int, stop_evt: threading.Event):
+def open_udp_socket(host: str, udp_port: int) -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind((host, udp_port))
     sock.settimeout(0.5)
+    return sock
+
+
+def run_udp_relay(state: RelayState, host: str, udp_port: int, stop_evt: threading.Event, sock=None):
+    if sock is None:
+        sock = open_udp_socket(host, udp_port)
     print(f"[UDP Relay] Listening on {host}:{udp_port}", flush=True)
     try:
         while not stop_evt.is_set():
@@ -251,7 +257,8 @@ def make_http_handler(state: RelayState):
 
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second copy share the port silently; only use it elsewhere
+    allow_reuse_address = os.name != "nt"
 
 
 def run_self_test() -> int:
@@ -315,6 +322,61 @@ def run_self_test() -> int:
         httpd.server_close()
 
 
+VERSION = "3.1.0"
+FROZEN = getattr(sys, "frozen", False)  # True when running as the packaged .exe
+
+
+def lan_ips():
+    """Best guess at this machine's LAN IPv4 addresses (no packets are sent)."""
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("192.0.2.1", 9))  # TEST-NET address: only picks the outbound interface
+        ips.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and not ip.startswith(("127.", "169.254.")):
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
+
+
+def pause_if_double_clicked():
+    if FROZEN:
+        try:
+            input("\nPress Enter to close this window...")
+        except EOFError:
+            pass
+
+
+def print_banner(http_port: int, udp_port: int):
+    if os.name == "nt":
+        os.system(f"title Nintendoesn't Relay Server {VERSION}")
+    ips = lan_ips()
+    main_ip = ips[0] if ips else "<this PC's IP>"
+    bar = "=" * 62
+    print(bar)
+    print(f"  Nintendoesn't Online Relay Server  v{VERSION}")
+    print(bar)
+    print("  Server is running. Leave this window open while you play.")
+    print()
+    print("  On each Wii, open Nintendoesn't > Online > Relay Server")
+    print(f"  and enter:   {main_ip}")
+    print()
+    print("  Playing with friends outside your home? Forward these ports")
+    print(f"  on your router to this PC:  UDP {udp_port} and TCP {http_port},")
+    print("  then give them your public IP instead.")
+    print()
+    print(f"  Status page:  http://{main_ip}:{http_port}/status")
+    print("  Close this window (or press Ctrl+C) to stop the server.")
+    print(bar, flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Nintendoesn't Online Lobby & BBA UDP Relay Server")
     ap.add_argument("--host", default="0.0.0.0", help="Bind address (default 0.0.0.0)")
@@ -329,12 +391,19 @@ def main():
 
     state = RelayState(udp_port=args.udp_port, verbose=args.verbose)
     stop_evt = threading.Event()
-    udp_thr = threading.Thread(target=run_udp_relay, args=(state, args.host, args.udp_port, stop_evt), daemon=True)
-    udp_thr.start()
+    try:
+        udp_sock = open_udp_socket(args.host, args.udp_port)
+        httpd = ThreadedHTTPServer((args.host, args.http_port), make_http_handler(state))
+    except OSError as e:
+        print(f"Could not start the server: {e}")
+        print(f"Is another copy already running? Ports UDP {args.udp_port} / TCP {args.http_port} must be free.")
+        pause_if_double_clicked()
+        sys.exit(1)
 
-    httpd = ThreadedHTTPServer((args.host, args.http_port), make_http_handler(state))
+    print_banner(args.http_port, args.udp_port)
+    udp_thr = threading.Thread(target=run_udp_relay, args=(state, args.host, args.udp_port, stop_evt, udp_sock), daemon=True)
+    udp_thr.start()
     print(f"[HTTP Lobby] Listening on http://{args.host}:{args.http_port}", flush=True)
-    print("[Ready] Point Nintendoesn't Wiis to this server IP in [2] ONLINE!", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

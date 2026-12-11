@@ -12,3 +12,4 @@ nintendoesnt/build/
 Nintendoesnt_SD.zip
 fatfs/*.a
 codehandler/*.h
+server/dist/
