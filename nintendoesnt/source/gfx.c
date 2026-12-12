@@ -796,7 +796,7 @@ void gfx_text(f32 x, f32 y, f32 scale, GXColor c, const char *str) {
     setup_tex_state(&s_font_tex, true);
 
     f32 cw = 8.0f * scale;
-    f32 ch = 8.0f * scale;
+    f32 ch = 11.2f * scale; /* 1.4x tall CRT-friendly console proportions (anti-480i flicker!) */
     const f32 du = 8.0f / (f32)FONT_ATLAS_W;
     const f32 dv = 8.0f / (f32)FONT_ATLAS_H;
 
@@ -819,9 +819,23 @@ void gfx_text(f32 x, f32 y, f32 scale, GXColor c, const char *str) {
 }
 
 void gfx_text_shadow(f32 x, f32 y, f32 scale, GXColor c, const char *str) {
-    f32 off = (scale >= 1.5f) ? 2.0f : 1.0f;
-    gfx_text(x + off, y + off, scale, RGBA(0, 0, 0, 215), str);
+    f32 off = (scale >= 1.25f) ? 2.0f : 1.5f;
+    gfx_text(x + off, y + off, scale, RGBA(0, 0, 0, 235), str);
+    /* Subtle 0.85px horizontal faux-bold pass makes 8x8 glyphs chunky & crisp on 480i CRT */
+    gfx_text(x + 0.85f, y, scale, c, str);
     gfx_text(x, y, scale, c, str);
+}
+
+f32 gfx_btn_hint(f32 x, f32 y, f32 scale, const char *btn, const char *lbl, GXColor badge_col) {
+    f32 bw = gfx_text_width(scale, btn) + 10.0f;
+    f32 bh = 11.2f * scale + 6.0f;
+    GXColor dark_bot = RGBA(badge_col.r / 2, badge_col.g / 2, badge_col.b / 2, 245);
+    gfx_wii_rounded_rect(x, y - 3.0f, bw, bh, 5.0f, badge_col, dark_bot);
+    gfx_wii_rounded_outline(x, y - 3.0f, bw, bh, 5.0f, 1.5f, RGBA(240, 244, 255, 220));
+    gfx_text_shadow(x + 5.0f, y, scale, RGBA(255, 255, 255, 255), btn);
+    f32 lx = x + bw + 5.0f;
+    gfx_text_shadow(lx, y, scale, RGBA(232, 236, 255, 255), lbl);
+    return bw + 5.0f + gfx_text_width(scale, lbl);
 }
 
 void gfx_text_center(f32 cx, f32 y, f32 scale, GXColor c, const char *str) {

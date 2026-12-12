@@ -41,6 +41,7 @@ void gfx_text_wii(f32 x, f32 y, f32 scale, GXColor c, const char *str);
 void gfx_text_wii_center(f32 cx, f32 y, f32 scale, GXColor c, const char *str);
 void gfx_text_wii_clipped(f32 x, f32 y, f32 max_w, f32 scale, GXColor c, const char *str);
 f32  gfx_text_width(f32 scale, const char *str);
+f32  gfx_btn_hint(f32 x, f32 y, f32 scale, const char *btn, const char *lbl, GXColor badge_col);
 
 // Crisp 60fps OG Wii Wiimote IR Pointer Cursor (white glove arrow + Wii cyan halo)
 void gfx_draw_pointer(f32 x, f32 y, bool pressed);

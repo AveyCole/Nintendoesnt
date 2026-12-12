@@ -529,7 +529,9 @@ void ui_run(void) {
     f32 cur_scroll   = 0.0f;
     u32 frame        = 0;
     int set_row      = 0;
+    int set_scroll   = 0;
     int gopt_row     = 0;
+    int gopt_scroll  = 0;
     int disc_sel     = 0;
 
     /* GameCube IPL spinning cube physics */
@@ -639,11 +641,11 @@ void ui_run(void) {
 
             f32 tx = SAFE_X, ty = SAFE_Y, tw = SAFE_W;
 
-            /* Top-Right subtle clickable IPL chips: [FILTER] and [VIEW] */
-            f32 chip_view_x = tx + tw - 118.0f;
-            f32 chip_filt_x = chip_view_x - 98.0f;
+            /* Top-Right clickable IPL chips: [FILTER] and [VIEW] (enlarged for 480i CRT) */
+            f32 chip_view_x = tx + tw - 126.0f;
+            f32 chip_filt_x = chip_view_x - 104.0f;
             if (in.ir_valid && in.a) {
-                if (pt_in(in.ir_x, in.ir_y, chip_view_x, ty, 118, 22)) {
+                if (pt_in(in.ir_x, in.ir_y, chip_view_x, ty, 126, 28)) {
                     vmode = (vmode == VIEW_IPL_RING) ? VIEW_IPL_FLOW : VIEW_IPL_RING;
                     prefs.view_mode = (int)vmode;
                     prefs_save(&prefs);
@@ -653,7 +655,7 @@ void ui_run(void) {
                              (vmode == VIEW_IPL_RING) ? "GameCube IPL Orbit Ring" : "GameCube IPL Cover Flow");
                     toast_frames = 85;
                     consumed_a = true;
-                } else if (pt_in(in.ir_x, in.ir_y, chip_filt_x, ty, 92, 22)) {
+                } else if (pt_in(in.ir_x, in.ir_y, chip_filt_x, ty, 98, 28)) {
                     filt = (FilterMode)((filt + 1) % FILT_COUNT);
                     rebuild_filter_view(lib, filt, &sel_vidx, &cur_scroll);
                     cube_vel_y = -6.0f;
@@ -667,7 +669,7 @@ void ui_run(void) {
             /* In IPL Ring mode: 4-way IPL orbital navigation buttons around the cube are also IR-clickable! */
             if (vmode == VIEW_IPL_RING && in.ir_valid && in.a && !consumed_a) {
                 /* Left: ONLINE */
-                if (pt_in(in.ir_x, in.ir_y, tx, 186, 86, 26)) {
+                if (pt_in(in.ir_x, in.ir_y, tx, 184, 104, 30)) {
                     bba_cnt = collect_bba_games(lib, bba_list, 32);
                     if (s_view_cnt > 0 && lib->items[s_view_idx[sel_vidx]].bba_mode > 0) {
                         for (int k = 0; k < bba_cnt; k++) {
@@ -809,93 +811,97 @@ void ui_run(void) {
                 draw_ipl_coverflow(lib, cur_scroll, frame, cube_ry, cube_rx);
             }
 
-            /* Ultra-clean minimalist IPL Top Bar (ZERO USB Loader GX clutter!) */
-            gfx_text_shadow(tx, ty + 4, 1.25f, IPL_LAVENDER, "NINTENDOESN'T");
+            /* CRT-readable GameCube IPL Top Bar */
+            gfx_text_shadow(tx, ty + 4, 1.42f, IPL_LAVENDER, "NINTENDOESN'T");
             char cnt_s[28];
-            snprintf(cnt_s, sizeof(cnt_s), "%02d / %02d", (s_view_cnt > 0) ? (sel_vidx + 1) : 0, s_view_cnt);
-            gfx_text_shadow(tx + 142, ty + 6, 1.0f, IPL_MUTED, cnt_s);
+            snprintf(cnt_s, sizeof(cnt_s), "%02d/%02d", (s_view_cnt > 0) ? (sel_vidx + 1) : 0, s_view_cnt);
+            gfx_text_shadow(tx + 158, ty + 7, 1.10f, IPL_SILVER, cnt_s);
             const char *upn = usbpad_name();
             if (upn) {
                 char ubadge[32];
                 snprintf(ubadge, sizeof(ubadge), "USB:%s", upn);
-                gfx_text_shadow(tx + 218, ty + 6, 0.9f, IPL_CYAN, ubadge);
+                gfx_text_shadow(tx + 216, ty + 7, 1.00f, IPL_CYAN, ubadge);
             }
 
-            /* Subtle top-right Filter & View chips */
-            bool hov_filt = in.ir_valid && pt_in(in.ir_x, in.ir_y, chip_filt_x, ty, 92, 22);
-            bool hov_view = in.ir_valid && pt_in(in.ir_x, in.ir_y, chip_view_x, ty, 118, 22);
-            gfx_ipl_button(chip_filt_x, ty, 92, 22, 8.0f, filt != FILT_ALL, hov_filt, false);
+            /* Top-right Filter & View chips (bigger text for 480i CRT) */
+            bool hov_filt = in.ir_valid && pt_in(in.ir_x, in.ir_y, chip_filt_x, ty, 98, 28);
+            bool hov_view = in.ir_valid && pt_in(in.ir_x, in.ir_y, chip_view_x, ty, 126, 28);
+            gfx_ipl_button(chip_filt_x, ty, 98, 28, 9.0f, filt != FILT_ALL, hov_filt, false);
             char flbl[20];
-            snprintf(flbl, sizeof(flbl), "FILT:%s", FILT_LABELS[filt]);
-            gfx_text_center(chip_filt_x + 46, ty + 7, 0.88f, (filt != FILT_ALL) ? IPL_CYAN : IPL_SILVER, flbl);
+            snprintf(flbl, sizeof(flbl), "%s", FILT_LABELS[filt]);
+            gfx_text_center(chip_filt_x + 49, ty + 8, 1.05f, (filt != FILT_ALL) ? IPL_CYAN : IPL_WHITE, flbl);
 
-            gfx_ipl_button(chip_view_x, ty, 118, 22, 8.0f, false, hov_view, false);
-            gfx_text_center(chip_view_x + 59, ty + 7, 0.88f, IPL_LAVENDER,
-                            (vmode == VIEW_IPL_RING) ? "[-] IPL RING" : "[-] IPL FLOW");
+            gfx_ipl_button(chip_view_x, ty, 126, 28, 9.0f, false, hov_view, false);
+            gfx_text_center(chip_view_x + 63, ty + 8, 1.05f, IPL_LAVENDER,
+                            (vmode == VIEW_IPL_RING) ? "[-] RING" : "[-] FLOW");
 
             /* Floating IPL A-Z Letter Callout (appears briefly on Up/Down jump!) */
             if (az_pop_fr > 0 && az_pop_ch != '\0') {
                 char lpop[8];
                 snprintf(lpop, sizeof(lpop), "[ %c ]", az_pop_ch);
-                gfx_ipl_panel(286, 60, 68, 34, 10.0f);
-                gfx_text_center(320, 71, 1.45f, IPL_CYAN, lpop);
+                gfx_ipl_panel(280, 62, 80, 38, 10.0f);
+                gfx_text_center(320, 72, 1.65f, IPL_CYAN, lpop);
             }
 
-            /* Optional subtle IPL Orbit side labels in Ring Mode */
+            /* Big, clear IPL Orbit side chips in Ring Mode */
             if (vmode == VIEW_IPL_RING) {
-                bool hov_onl = in.ir_valid && pt_in(in.ir_x, in.ir_y, tx, 186, 86, 26);
-                bool hov_3d  = in.ir_valid && pt_in(in.ir_x, in.ir_y, tx + tw - 86, 186, 86, 26);
-                gfx_ipl_button(tx, 186, 86, 26, 9.0f, false, hov_onl, false);
-                gfx_text_center(tx + 43, 195, 0.88f, IPL_CYAN, "[2] ONLINE");
-                gfx_ipl_button(tx + tw - 86, 186, 86, 26, 9.0f, false, hov_3d, false);
-                gfx_text_center(tx + tw - 43, 195, 0.88f, IPL_LAVENDER, "[+] 3D BOX");
+                bool hov_onl = in.ir_valid && pt_in(in.ir_x, in.ir_y, tx, 184, 104, 30);
+                bool hov_3d  = in.ir_valid && pt_in(in.ir_x, in.ir_y, tx + tw - 104, 184, 104, 30);
+                gfx_ipl_button(tx, 184, 104, 30, 9.0f, false, hov_onl, false);
+                gfx_text_center(tx + 52, 193, 1.05f, IPL_CYAN, "2 ONLINE");
+                gfx_ipl_button(tx + tw - 104, 184, 104, 30, 9.0f, false, hov_3d, false);
+                gfx_text_center(tx + tw - 52, 193, 1.05f, IPL_LAVENDER, "+ 3D BOX");
             }
 
             /* Transient Status / Cover DL / Error / Toast Pill */
             if (dl.running || dl.status_msg[0]) {
-                gfx_ipl_panel(tx + 36, ty + 28, tw - 72, 22, 8.0f);
-                gfx_text_clipped(tx + 46, ty + 35, tw - 92, 0.92f, IPL_CYAN, dl.status_msg);
+                gfx_ipl_panel(tx + 24, ty + 34, tw - 48, 26, 8.0f);
+                gfx_text_clipped(tx + 34, ty + 41, tw - 68, 1.05f, IPL_CYAN, dl.status_msg);
             } else if (err_msg[0]) {
-                gfx_wii_rounded_rect(tx + 24, ty + 28, tw - 48, 24, 8.0f, RGBA(110, 22, 34, 240), RGBA(74, 14, 24, 240));
-                gfx_wii_rounded_outline(tx + 24, ty + 28, tw - 48, 24, 8.0f, 1.5f, IPL_RED);
-                gfx_text_clipped(tx + 34, ty + 36, tw - 68, 0.92f, IPL_WHITE, err_msg);
+                gfx_wii_rounded_rect(tx + 16, ty + 34, tw - 32, 28, 8.0f, RGBA(120, 24, 36, 245), RGBA(78, 14, 24, 245));
+                gfx_wii_rounded_outline(tx + 16, ty + 34, tw - 32, 28, 8.0f, 1.5f, IPL_RED);
+                gfx_text_clipped(tx + 26, ty + 42, tw - 52, 1.05f, IPL_WHITE, err_msg);
             } else if (toast_frames > 0) {
-                gfx_ipl_panel(tx + 96, ty + 28, tw - 192, 22, 8.0f);
-                gfx_text_center(320, ty + 35, 0.92f, IPL_GREEN, toast_msg);
+                gfx_ipl_panel(tx + 64, ty + 34, tw - 128, 26, 8.0f);
+                gfx_text_center(320, ty + 41, 1.05f, IPL_GREEN, toast_msg);
             }
 
-            /* Sleek Minimalist GameCube IPL Bottom Title Plate (zero button-bar clutter!) */
-            f32 by = SAFE_Y + SAFE_H - 76.0f;
-            gfx_ipl_panel(tx, by, tw, 52, 12.0f);
+            /* High-Contrast GameCube IPL Bottom Title Plate */
+            f32 by = SAFE_Y + SAFE_H - 90.0f;
+            gfx_ipl_panel(tx, by, tw, 58, 12.0f);
 
             if (s_view_cnt > 0) {
                 const GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
                 char title[84];
                 snprintf(title, sizeof(title), "%s%s", g->is_favorite ? "* " : "", g->name);
-                f32 sc = (gfx_text_width(1.38f, title) <= tw - 28) ? 1.38f : 1.12f;
+                f32 sc = (gfx_text_width(1.50f, title) <= tw - 28) ? 1.50f : 1.22f;
                 f32 ttw = gfx_text_width(sc, title);
                 f32 ttx = (ttw < tw - 24) ? (tx + (tw - ttw) * 0.5f) : (tx + 12.0f);
-                gfx_text_clipped(ttx, by + 10, tw - 24, sc,
+                gfx_text_clipped(ttx, by + 9, tw - 24, sc,
                                  g->is_favorite ? IPL_AMBER : IPL_WHITE, title);
 
                 char meta[120];
-                snprintf(meta, sizeof(meta), "%.6s  |  %s  |  %s%s%s%s%s%s",
+                snprintf(meta, sizeof(meta), "%.6s | %s | %s%s%s%s%s%s",
                          g->id, games_region_str(g->region), games_format_str(g->fmt),
-                         (g->bba_mode == 1) ? "  |  BBA LAN" : ((g->bba_mode == 2) ? "  |  BBA NET" : ""),
-                         g->has_disc2   ? "  |  2 DISCS" : "",
-                         g->has_save    ? "  |  MEM"     : "",
-                         g->has_cheat   ? "  |  GCT"     : "",
-                         g->has_profile ? "  |  CUSTOM"  : "");
-                gfx_text_center(320, by + 33, 0.92f,
+                         (g->bba_mode == 1) ? " | BBA LAN" : ((g->bba_mode == 2) ? " | BBA NET" : ""),
+                         g->has_disc2   ? " | 2-DISC" : "",
+                         g->has_save    ? " | MEM"    : "",
+                         g->has_cheat   ? " | GCT"    : "",
+                         g->has_profile ? " | PROF"   : "");
+                gfx_text_center(320, by + 35, 1.05f,
                                 (g->bba_mode > 0) ? IPL_CYAN : IPL_SILVER, meta);
             } else {
-                gfx_text_center(320, by + 20, 1.1f, IPL_AMBER, "NO GAMES IN THIS FILTER (Click FILT or press [B])");
+                gfx_text_center(320, by + 20, 1.20f, IPL_AMBER, "NO GAMES IN FILTER (Press B -> Options)");
             }
 
-            /* Ultra-clean subtle bottom key legend */
-            f32 cy = SAFE_Y + SAFE_H - 18.0f;
-            gfx_text_center(320, cy + 4, 0.90f, IPL_MUTED,
-                            "[</>]Orbit [U/D]A-Z [A]Play [-]View [+]3D [1]Game [2]Online [B]Opts");
+            /* Color-coded CRT-readable Button Legend Bar */
+            f32 cy = SAFE_Y + SAFE_H - 22.0f;
+            f32 hx = tx + 6.0f;
+            hx += gfx_btn_hint(hx, cy, 1.02f, "A", "PLAY",    RGBA(42, 168, 92, 245))  + 14.0f;
+            hx += gfx_btn_hint(hx, cy, 1.02f, "B", "OPTIONS", RGBA(196, 54, 68, 245))  + 14.0f;
+            hx += gfx_btn_hint(hx, cy, 1.02f, "1", "GAME",    RGBA(44, 152, 206, 245)) + 14.0f;
+            hx += gfx_btn_hint(hx, cy, 1.02f, "2", "ONLINE",  RGBA(126, 98, 224, 245)) + 14.0f;
+            gfx_btn_hint(hx, cy, 1.02f, "-", "VIEW", RGBA(88, 94, 148, 245));
 
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
@@ -1030,16 +1036,22 @@ void ui_run(void) {
         if (screen == SCR_GAME_OPTS) {
             GameEntry *g = &lib->items[s_view_idx[sel_vidx]];
             const int GOPT_ROWS = 15;
+            const int GOPT_VIS  = 8;
 
             if (in.up_down)   { gopt_row = (gopt_row + GOPT_ROWS - 1) % GOPT_ROWS; sound_play(SFX_SLIDE); }
             if (in.down_down) { gopt_row = (gopt_row + 1) % GOPT_ROWS; sound_play(SFX_SLIDE); }
 
-            f32 px = 48, py = 18, pw = 544, ph = 444;
-            f32 ry0 = py + 38;
+            if (gopt_row < gopt_scroll) gopt_scroll = gopt_row;
+            if (gopt_row >= gopt_scroll + GOPT_VIS) gopt_scroll = gopt_row - GOPT_VIS + 1;
+
+            f32 px = 42, py = 20, pw = 556, ph = 440;
+            f32 ry0 = py + 52;
             bool ir_click = false;
             if (in.ir_valid) {
-                for (int r = 0; r < GOPT_ROWS; r++) {
-                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)r * 24.8f, pw - 28, 23)) {
+                for (int vi = 0; vi < GOPT_VIS; vi++) {
+                    int r = gopt_scroll + vi;
+                    if (r >= GOPT_ROWS) break;
+                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)vi * 41.0f, pw - 36, 36.0f)) {
                         gopt_row = r;
                         if (in.a) ir_click = true;
                     }
@@ -1118,44 +1130,49 @@ void ui_run(void) {
             gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 155));
 
             gfx_ipl_panel(px, py, pw, ph, 12.0f);
-            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 30, 10.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 40, 10.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
 
             char hdr[84];
-            snprintf(hdr, sizeof(hdr), "GAME PROFILE [%.6s]: %.30s", g->id, g->name);
-            gfx_text_clipped(px + 14, py + 11, pw - 28, 1.12f, IPL_WHITE, hdr);
+            snprintf(hdr, sizeof(hdr), "GAME: %.26s", g->name);
+            gfx_text_clipped(px + 16, py + 13, pw - 110, 1.25f, IPL_WHITE, hdr);
+            char gcnt[20];
+            snprintf(gcnt, sizeof(gcnt), "%d / %d", gopt_row + 1, GOPT_ROWS);
+            gfx_text_shadow(px + pw - gfx_text_width(1.05f, gcnt) - 16, py + 15, 1.05f, IPL_CYAN, gcnt);
 
             char cheat_lbl[40], action_lbl[48], ipl_lbl[40];
-            snprintf(cheat_lbl, sizeof(cheat_lbl), "OCARINA CHEATS (%s)", g->has_cheat ? "GCT OK" : "NO GCT");
+            snprintf(cheat_lbl, sizeof(cheat_lbl), "CHEATS (%s)", g->has_cheat ? "GCT OK" : "NONE");
             if (online_has_builtin_cheat(g->id)) {
-                snprintf(action_lbl, sizeof(action_lbl), "INSTALL BBA HELPER CHEAT (1080/PSO)");
+                snprintf(action_lbl, sizeof(action_lbl), "INSTALL BBA CHEAT");
             } else {
-                snprintf(action_lbl, sizeof(action_lbl), "BACKUP SAVE -> SD (%s)", g->has_save ? "FOUND" : "NONE");
+                snprintf(action_lbl, sizeof(action_lbl), "BACKUP SAVE (%s)", g->has_save ? "OK" : "NONE");
             }
-            snprintf(ipl_lbl, sizeof(ipl_lbl), "GC BIOS INTRO (%s)", lib->has_ipl_bios ? "IPL OK" : "NO IPL");
+            snprintf(ipl_lbl, sizeof(ipl_lbl), "GC BIOS (%s)", lib->has_ipl_bios ? "OK" : "NONE");
 
             const char *glabels[15] = {
-                "STAR AS FAVORITE (*)",
-                "VIDEO MODE OVERRIDE",
-                "SHARP CRT (DEFLICKER OFF)",
-                "VIDEO WIDTH (CRT SCALE)",
-                "FORCE WIDESCREEN (16:9)",
+                "FAVORITE GAME",
+                "VIDEO MODE",
+                "CRT SHARP MODE",
+                "VIDEO WIDTH",
+                "WIDESCREEN 16:9",
                 ipl_lbl,
-                "NATIVE CONTROL (GC PORTS)",
-                "MEMORY CARD EMULATION",
-                "MEMCARD MULTI (SHARED)",
-                "BBA EMULATION (LAN / ONLINE)",
-                "BBA WII NETWORK PROFILE",
+                "NATIVE GC PORTS",
+                "MEMCARD EMU",
+                "MEMCARD MULTI",
+                "BBA ONLINE EMU",
+                "WII NET PROFILE",
                 cheat_lbl,
-                "MANAGE / DOWNLOAD CHEATS (GECKO)",
+                "MANAGE CHEATS",
                 action_lbl,
-                "RESET GAME TO GLOBAL DEFAULTS"
+                "RESET TO GLOBAL"
             };
 
-            for (int r = 0; r < GOPT_ROWS; r++) {
-                f32 ry = ry0 + (f32)r * 24.8f;
+            for (int vi = 0; vi < GOPT_VIS; vi++) {
+                int r = gopt_scroll + vi;
+                if (r >= GOPT_ROWS) break;
+                f32 ry = ry0 + (f32)vi * 41.0f;
                 bool sel = (r == gopt_row);
-                gfx_ipl_button(px + 14, ry, pw - 28, 22.5f, 8.0f, sel, sel, sel && (r == 12 || r == 13));
-                gfx_text_shadow(px + 24, ry + 7, 0.94f, sel ? IPL_WHITE : IPL_SILVER, glabels[r]);
+                gfx_ipl_button(px + 14, ry, pw - 36, 36.0f, 9.0f, sel, sel, sel && (r == 12 || r == 13));
+                gfx_text_clipped(px + 26, ry + 11, pw - 170, 1.12f, sel ? IPL_WHITE : IPL_SILVER, glabels[r]);
 
                 const char *val = "";
                 bool custom = false;
@@ -1164,14 +1181,14 @@ void ui_run(void) {
                 else if (r == 2)  { val = tri_label(edit_prof.deflicker, "SHARP ON", "OFF"); custom = (edit_prof.deflicker != OVR_GLOBAL); }
                 else if (r == 3)  { val = width_label(edit_prof.video_scale); custom = (edit_prof.video_scale >= 0); }
                 else if (r == 4)  { val = tri_label(edit_prof.widescreen, "ON", "OFF"); custom = (edit_prof.widescreen != OVR_GLOBAL); }
-                else if (r == 5)  { val = tri_label(edit_prof.skip_ipl, "SKIP", "PLAY INTRO"); custom = (edit_prof.skip_ipl != OVR_GLOBAL); }
+                else if (r == 5)  { val = tri_label(edit_prof.skip_ipl, "SKIP", "INTRO"); custom = (edit_prof.skip_ipl != OVR_GLOBAL); }
                 else if (r == 6)  { val = tri_label(edit_prof.native_si, "ON", "OFF"); custom = (edit_prof.native_si != OVR_GLOBAL); }
                 else if (r == 7)  { val = tri_label(edit_prof.memcard_emu, "ON", "OFF"); custom = (edit_prof.memcard_emu != OVR_GLOBAL); }
                 else if (r == 8)  { val = tri_label(edit_prof.memcard_multi, "ON", "OFF"); custom = (edit_prof.memcard_multi != OVR_GLOBAL); }
                 else if (r == 9)  { val = tri_label(edit_prof.bba_emu, "ON", "OFF"); custom = (edit_prof.bba_emu != OVR_GLOBAL); }
                 else if (r == 10) { val = net_prof_label(edit_prof.bba_profile, true); custom = (edit_prof.bba_profile >= 0); }
                 else if (r == 11) { val = tri_label(edit_prof.cheats, "ON", "OFF"); custom = (edit_prof.cheats != OVR_GLOBAL); }
-                else if (r == 12) { val = "OPEN [A] >"; custom = true; }
+                else if (r == 12) { val = "OPEN >"; custom = true; }
                 else if (r == 13 && !online_has_builtin_cheat(g->id) && g->has_save) {
                     static char sb[24];
                     snprintf(sb, sizeof(sb), "%u KB", (unsigned)g->save_kb);
@@ -1179,17 +1196,27 @@ void ui_run(void) {
                 }
 
                 if (val[0]) {
-                    f32 vw = gfx_text_width(0.94f, val);
-                    gfx_text_shadow(px + pw - vw - 24, ry + 7, 0.94f,
+                    f32 vw = gfx_text_width(1.12f, val);
+                    gfx_text_shadow(px + pw - vw - 32, ry + 11, 1.12f,
                                     custom ? IPL_GREEN : IPL_MUTED, val);
                 }
             }
 
+            f32 sbh = (f32)GOPT_VIS * 41.0f - 5.0f;
+            gfx_fill_rect(px + pw - 16, ry0, 6, sbh, RGBA(30, 26, 72, 200));
+            f32 thumb_h = sbh * ((f32)GOPT_VIS / (f32)GOPT_ROWS);
+            f32 thumb_y = ry0 + (sbh - thumb_h) * ((f32)gopt_scroll / (f32)(GOPT_ROWS - GOPT_VIS));
+            gfx_fill_rect(px + pw - 16, thumb_y, 6, thumb_h, IPL_CYAN);
+
             if (toast_frames > 0) {
-                gfx_text_center(320, py + ph - 28, 0.92f, IPL_GREEN, toast_msg);
+                gfx_text_center(320, py + ph - 48, 1.05f, IPL_GREEN, toast_msg);
             }
-            gfx_text_center(320, py + ph - 14, 0.92f, IPL_MUTED,
-                            "[U/D] Select   [A/L/R] Change   [B/1] Save Profile & Back");
+            {
+                f32 fx = px + 26.0f, fy = py + ph - 26.0f;
+                fx += gfx_btn_hint(fx, fy, 1.02f, "U/D", "SCROLL", RGBA(88, 94, 148, 245)) + 18.0f;
+                fx += gfx_btn_hint(fx, fy, 1.02f, "A",   "CHANGE", RGBA(42, 168, 92, 245)) + 18.0f;
+                gfx_btn_hint(fx, fy, 1.02f, "B", "SAVE & BACK", RGBA(196, 54, 68, 245));
+            }
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
             continue;
@@ -1200,15 +1227,21 @@ void ui_run(void) {
         /* ============================================================== */
         if (screen == SCR_SETTINGS) {
             const int NUM_ROWS = 17;
+            const int SET_VIS  = 8;
             if (in.up_down)   { set_row = (set_row + NUM_ROWS - 1) % NUM_ROWS; sound_play(SFX_SLIDE); }
             if (in.down_down) { set_row = (set_row + 1) % NUM_ROWS; sound_play(SFX_SLIDE); }
 
-            f32 px = 48, py = 18, pw = 544, ph = 444;
-            f32 ry0 = py + 36;
+            if (set_row < set_scroll) set_scroll = set_row;
+            if (set_row >= set_scroll + SET_VIS) set_scroll = set_row - SET_VIS + 1;
+
+            f32 px = 42, py = 20, pw = 556, ph = 440;
+            f32 ry0 = py + 52;
             bool ir_click = false;
             if (in.ir_valid) {
-                for (int r = 0; r < NUM_ROWS; r++) {
-                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)r * 21.8f, pw - 28, 20.0f)) {
+                for (int vi = 0; vi < SET_VIS; vi++) {
+                    int r = set_scroll + vi;
+                    if (r >= NUM_ROWS) break;
+                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)vi * 41.0f, pw - 36, 36.0f)) {
                         set_row = r;
                         if (in.a) ir_click = true;
                     }
@@ -1297,44 +1330,49 @@ void ui_run(void) {
             gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 155));
 
             gfx_ipl_panel(px, py, pw, ph, 12.0f);
-            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 30, 10.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
-            gfx_text_center(320, py + 11, 1.18f, IPL_WHITE, "GAMECUBE IPL OPTIONS");
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 40, 10.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+            gfx_text_shadow(px + 18, py + 13, 1.30f, IPL_WHITE, "GAMECUBE IPL OPTIONS");
+            char scnt[20];
+            snprintf(scnt, sizeof(scnt), "%d / %d", set_row + 1, NUM_ROWS);
+            gfx_text_shadow(px + pw - gfx_text_width(1.05f, scnt) - 18, py + 15, 1.05f, IPL_CYAN, scnt);
 
             char ipl_row[48];
-            snprintf(ipl_row, sizeof(ipl_row), "GAMECUBE BIOS INTRO (%s)",
-                     lib->has_ipl_bios ? "ipl.bin OK" : "No ipl.bin");
+            snprintf(ipl_row, sizeof(ipl_row), "GC BIOS INTRO (%s)",
+                     lib->has_ipl_bios ? "OK" : "NONE");
 
             const char *labels[17] = {
-                "DISPLAY LAYOUT VIEW",
+                "DISPLAY LAYOUT",
                 "LIBRARY FILTER",
-                "GAME STORAGE DEVICE",
-                "MEMORY CARD EMULATION",
-                "MEMCARD MULTI (SHARED)",
-                "MEMCARD BLOCK SIZE",
-                "CRT SHARP MODE (DEFLICKER OFF)",
-                "VIDEO WIDTH (CRT SCALE)",
-                "FORCE WIDESCREEN (16:9)",
+                "STORAGE DEVICE",
+                "MEMCARD EMU",
+                "MEMCARD MULTI",
+                "MEMCARD SIZE",
+                "CRT SHARP MODE",
+                "VIDEO WIDTH",
+                "WIDESCREEN 16:9",
                 ipl_row,
-                "OCARINA / GECKO CHEATS (GLOBAL)",
-                "BBA EMULATION (LAN / ONLINE)",
-                "IN-GAME EXIT RETURN TARGET",
-                "CONTROLLER ORDER (USB / GC)",
-                "DOWNLOAD MISSING COVERS (GAMETDB)",
-                "BACKUP ALL SAVES -> SD:/saves_backup",
-                "USB CONTROLLER MAPPER (REMAP / TEST)"
+                "GECKO CHEATS",
+                "BBA ONLINE EMU",
+                "EXIT TARGET",
+                "CONTROLLER ORDER",
+                "DOWNLOAD COVERS",
+                "BACKUP ALL SAVES",
+                "USB PAD MAPPER"
             };
 
-            for (int r = 0; r < NUM_ROWS; r++) {
-                f32 ry = ry0 + (f32)r * 21.8f;
+            for (int vi = 0; vi < SET_VIS; vi++) {
+                int r = set_scroll + vi;
+                if (r >= NUM_ROWS) break;
+                f32 ry = ry0 + (f32)vi * 41.0f;
                 bool sel = (r == set_row);
                 bool is_btn = (r >= 14);
-                gfx_ipl_button(px + 14, ry, pw - 28, 19.8f, 7.0f, sel, sel, sel && is_btn);
-                gfx_text_shadow(px + 24, ry + 5, 0.90f, sel ? IPL_WHITE : IPL_SILVER, labels[r]);
+                gfx_ipl_button(px + 14, ry, pw - 36, 36.0f, 9.0f, sel, sel, sel && is_btn);
+                gfx_text_shadow(px + 26, ry + 11, 1.14f, sel ? IPL_WHITE : IPL_SILVER, labels[r]);
 
                 if (r < 14) {
                     const char *val = "OFF";
                     bool is_on = false;
-                    if (r == 0)       { val = (vmode == VIEW_IPL_RING) ? "IPL ORBIT RING" : "IPL COVER FLOW"; is_on = true; }
+                    if (r == 0)       { val = (vmode == VIEW_IPL_RING) ? "IPL RING" : "IPL FLOW"; is_on = true; }
                     else if (r == 1)  { val = FILT_LABELS[filt]; is_on = (filt != FILT_ALL); }
                     else if (r == 2)  { val = (lib->active_dev == DEV_USB) ? "USB DRIVE" : "SD CARD"; is_on = true; }
                     else if (r == 3)  { is_on = (ncfg.Config & NIN_CFG_MEMCARDEMU) != 0; val = is_on ? "ON" : "OFF"; }
@@ -1343,29 +1381,43 @@ void ui_run(void) {
                     else if (r == 6)  { is_on = (ncfg.VideoMode & NIN_VID_FORCE_DF) != 0; val = is_on ? "SHARP ON" : "OFF"; }
                     else if (r == 7)  { is_on = (ncfg.VideoScale > 0); val = width_label(ncfg.VideoScale); }
                     else if (r == 8)  { is_on = (ncfg.Config & NIN_CFG_FORCE_WIDE) != 0; val = is_on ? "ON" : "OFF"; }
-                    else if (r == 9)  { is_on = (ncfg.Config & NIN_CFG_SKIP_IPL) == 0;   val = is_on ? "PLAY INTRO" : "SKIP"; }
+                    else if (r == 9)  { is_on = (ncfg.Config & NIN_CFG_SKIP_IPL) == 0;   val = is_on ? "PLAY" : "SKIP"; }
                     else if (r == 10) { is_on = (ncfg.Config & NIN_CFG_CHEATS) != 0;     val = is_on ? "ON" : "OFF"; }
                     else if (r == 11) { is_on = (ncfg.Config & NIN_CFG_BBA_EMU) != 0;    val = is_on ? "ON" : "OFF"; }
                     else if (r == 12) { is_on = (prefs.exit_target != EXIT_HBC); val = exit_target_label(prefs.exit_target); }
                     else if (r == 13) { is_on = (ncfg.MaxPads < 4); val = pad_order_label(ncfg.MaxPads); }
 
-                    f32 vw = gfx_text_width(0.90f, val);
-                    gfx_text_shadow(px + pw - vw - 24, ry + 5, 0.90f,
+                    f32 vw = gfx_text_width(1.14f, val);
+                    gfx_text_shadow(px + pw - vw - 32, ry + 11, 1.14f,
                                     is_on ? IPL_GREEN : IPL_MUTED, val);
                 } else if (r == 16) {
                     const char *un = usbpad_name();
-                    const char *val = un ? un : "OPEN [A] >";
-                    f32 vw = gfx_text_width(0.90f, val);
-                    gfx_text_shadow(px + pw - vw - 24, ry + 5, 0.90f,
+                    const char *val = un ? un : "OPEN >";
+                    f32 vw = gfx_text_width(1.14f, val);
+                    gfx_text_shadow(px + pw - vw - 32, ry + 11, 1.14f,
                                     un ? IPL_CYAN : IPL_MUTED, val);
+                } else {
+                    const char *val = "RUN >";
+                    f32 vw = gfx_text_width(1.14f, val);
+                    gfx_text_shadow(px + pw - vw - 32, ry + 11, 1.14f, IPL_CYAN, val);
                 }
             }
 
+            f32 sbh = (f32)SET_VIS * 41.0f - 5.0f;
+            gfx_fill_rect(px + pw - 16, ry0, 6, sbh, RGBA(30, 26, 72, 200));
+            f32 thumb_h = sbh * ((f32)SET_VIS / (f32)NUM_ROWS);
+            f32 thumb_y = ry0 + (sbh - thumb_h) * ((f32)set_scroll / (f32)(NUM_ROWS - SET_VIS));
+            gfx_fill_rect(px + pw - 16, thumb_y, 6, thumb_h, IPL_CYAN);
+
             if (toast_frames > 0) {
-                gfx_text_center(320, py + ph - 28, 0.92f, IPL_GREEN, toast_msg);
+                gfx_text_center(320, py + ph - 48, 1.05f, IPL_GREEN, toast_msg);
             }
-            gfx_text_center(320, py + ph - 14, 0.92f, IPL_MUTED,
-                            "[U/D] Select   [A/L/R] Toggle   [B] Save & Return");
+            {
+                f32 fx = px + 26.0f, fy = py + ph - 26.0f;
+                fx += gfx_btn_hint(fx, fy, 1.02f, "U/D", "SCROLL", RGBA(88, 94, 148, 245)) + 18.0f;
+                fx += gfx_btn_hint(fx, fy, 1.02f, "A",   "CHANGE", RGBA(42, 168, 92, 245)) + 18.0f;
+                gfx_btn_hint(fx, fy, 1.02f, "B", "SAVE & BACK", RGBA(196, 54, 68, 245));
+            }
             if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
             gfx_end_frame();
             continue;
