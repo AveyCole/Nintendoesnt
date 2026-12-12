@@ -42,6 +42,98 @@ static u8 *kb_input = (u8*)0x13026C60;
 #define ResumeDevice 16
 #define ControlMessage 18
 #define InterruptMessage 19
+#define BulkMessage 21
+
+#define VID_NINTENDO      0x057E
+#define PID_SWITCH_PRO    0x2009
+#define PID_SWITCH2_PRO   0x2069
+#define VID_MICROSOFT     0x045E
+
+static s32 VenHandle = -1;
+static u32 VenXboxID = 0;
+static u8  VenXboxEpIn = 0;
+static u8  VenXboxEpOut = 0;
+static u16 VenXboxMaxPkt = 64;
+static u8  VenXboxSeq = 1;
+static u32 VenSw2InitID = 0;
+static u8 *VenPacket = NULL;
+static u8 *SwOutBuf = NULL;
+static u8  SwRumbleCnt = 0;
+static usb_device_entry VenDevices[32] ALIGNED(32);
+static struct _usb_msg ven_read_irq_req ALIGNED(32);
+static struct _usb_msg ven_write_irq_req ALIGNED(32);
+static struct ipcmessage *venreadmsg = NULL, *venchangemsg = NULL, *venattachmsg = NULL;
+static vu32 venread = 0, venchange = 0, venattach = 0, venattached = 0, venwaittimer = 0;
+
+static void HIDSetupVirtualCtrl(u32 vid, u32 pid, u32 digital_lr)
+{
+	memset32(HID_CTRL, 0, sizeof(controller));
+	HID_CTRL->VID = vid;
+	HID_CTRL->PID = pid;
+	HID_CTRL->Polltype = 1;
+	HID_CTRL->DPAD = 0;
+	HID_CTRL->DPADMask = 0;
+	HID_CTRL->DigitalLR = digital_lr;
+	HID_CTRL->MultiIn = 0;
+	HID_CTRL->MultiInValue = 0;
+
+	HID_CTRL->A.Offset = 0; HID_CTRL->A.Mask = 0x01;
+	HID_CTRL->B.Offset = 0; HID_CTRL->B.Mask = 0x02;
+	HID_CTRL->X.Offset = 0; HID_CTRL->X.Mask = 0x04;
+	HID_CTRL->Y.Offset = 0; HID_CTRL->Y.Mask = 0x08;
+	HID_CTRL->Z.Offset = 0; HID_CTRL->Z.Mask = 0x10;
+	HID_CTRL->L.Offset = 0; HID_CTRL->L.Mask = 0x20;
+	HID_CTRL->R.Offset = 0; HID_CTRL->R.Mask = 0x40;
+	HID_CTRL->S.Offset = 0; HID_CTRL->S.Mask = 0x80;
+
+	HID_CTRL->Up.Offset    = 1; HID_CTRL->Up.Mask    = 0x01;
+	HID_CTRL->Down.Offset  = 1; HID_CTRL->Down.Mask  = 0x02;
+	HID_CTRL->Left.Offset  = 1; HID_CTRL->Left.Mask  = 0x04;
+	HID_CTRL->Right.Offset = 1; HID_CTRL->Right.Mask = 0x08;
+	/* Keep Power disabled so single-button Minus/View never exits unexpectedly;
+	 * standard R + Z + B + D-Down exit combo always works cleanly! */
+	HID_CTRL->Power.Offset = 0; HID_CTRL->Power.Mask = 0x00;
+
+	HID_CTRL->StickX.Offset  = 2; HID_CTRL->StickX.DeadZone  = 8; HID_CTRL->StickX.Radius  = 853;
+	HID_CTRL->StickY.Offset  = 3; HID_CTRL->StickY.DeadZone  = 8; HID_CTRL->StickY.Radius  = 853;
+	HID_CTRL->CStickX.Offset = 4; HID_CTRL->CStickX.DeadZone = 8; HID_CTRL->CStickX.Radius = 853;
+	HID_CTRL->CStickY.Offset = 5; HID_CTRL->CStickY.DeadZone = 8; HID_CTRL->CStickY.Radius = 853;
+	HID_CTRL->LAnalog = 6;
+	HID_CTRL->RAnalog = 7;
+	sync_after_write(HID_CTRL, sizeof(controller));
+
+	u8 *hp = (u8*)HID_Packet;
+	memset32(hp, 0, 32);
+	hp[2] = 0x80; hp[3] = 0x80; hp[4] = 0x80; hp[5] = 0x80;
+	sync_after_write(HID_Packet, 32);
+}
+
+static s32 VenInterruptMessage(u32 dev_id, u8 *Data, u32 Length, u8 Endpoint, s32 asyncqueue, struct ipcmessage *asyncmsg)
+{
+	u8 endpoint_dir = !!(Endpoint & USB_ENDPOINT_IN);
+	struct _usb_msg *msg = endpoint_dir ? &ven_read_irq_req : &ven_write_irq_req;
+	memset32(msg, 0, sizeof(struct _usb_msg));
+	msg->fd = dev_id;
+	msg->intr.rpData = Data;
+	msg->intr.wLength = Length;
+	msg->intr.bEndpoint = Endpoint;
+	msg->vec[0].data = msg;
+	msg->vec[0].len = 64;
+	msg->vec[1].data = Data;
+	msg->vec[1].len = Length;
+	if (!endpoint_dir) sync_after_write(Data, (Length + 31) & ~31);
+	if (asyncmsg != NULL)
+		return IOS_IoctlvAsync(VenHandle, InterruptMessage, 2 - endpoint_dir, endpoint_dir, msg->vec, asyncqueue, asyncmsg);
+	return IOS_Ioctlv(VenHandle, InterruptMessage, 2 - endpoint_dir, endpoint_dir, msg->vec);
+}
+
+static void HIDSwitchProInit(void);
+static void HIDSwitchProRead(void);
+static void HIDSwitchProRumble(u32 Enable);
+static void HIDSwitch2ProRead(void);
+static void VenOpen(void);
+static void VenXboxOneRead(void);
+static void VenXboxOneRumble(u32 Enable);
 
 static const u8 ss_led_pattern[8] = {0x0, 0x02, 0x04, 0x08, 0x10, 0x12, 0x14, 0x18};
 
@@ -118,13 +210,18 @@ void HIDInit( void )
 	ps3buf = (u8*)malloca( 64, 32 );
 	gcbuf = (u8*)malloca( 32,32 );
 	kbbuf = (u8*)malloca( 32,32 );
+	SwOutBuf = (u8*)malloca( 64, 32 );
+	VenPacket = (u8*)malloca( 64, 32 );
 
-	hidheap = (u8*)malloca(64,32);
-	hidqueue = mqueue_create(hidheap, 3);
+	hidheap = (u8*)malloca(128,32);
+	hidqueue = mqueue_create(hidheap, 8);
 	hidreadcontrollermsg = (struct ipcmessage*)malloca(sizeof(struct ipcmessage), 32);
 	hidreadkeyboardmsg = (struct ipcmessage*)malloca(sizeof(struct ipcmessage), 32);
 	hidchangemsg = (struct ipcmessage*)malloca(sizeof(struct ipcmessage), 32);
 	hidattachmsg = (struct ipcmessage*)malloca(sizeof(struct ipcmessage), 32);
+	venreadmsg = (struct ipcmessage*)malloca(sizeof(struct ipcmessage), 32);
+	venchangemsg = (struct ipcmessage*)malloca(sizeof(struct ipcmessage), 32);
+	venattachmsg = (struct ipcmessage*)malloca(sizeof(struct ipcmessage), 32);
 	HID_Thread = do_thread_create(HIDAlarm, ((u32*)&__hid_stack_addr), ((u32)(&__hid_stack_size)), 0x78);
 	thread_continue(HID_Thread);
 
@@ -132,6 +229,14 @@ void HIDInit( void )
 	hidwaittimer = 0;
 	memset32(AttachedDevices, 0, sizeof(usb_device_entry)*32);
 	IOS_IoctlAsync(HIDHandle, GetDeviceChange, NULL, 0, AttachedDevices, 0x180, hidqueue, hidchangemsg);
+
+	VenHandle = USB_GetVenFd();
+	if (VenHandle >= 0) {
+		venattached = 0;
+		venwaittimer = 0;
+		memset32(VenDevices, 0, sizeof(usb_device_entry)*32);
+		IOS_IoctlAsync(VenHandle, GetDeviceChange, NULL, 0, VenDevices, 0x180, hidqueue, venchangemsg);
+	}
 
 	memset32((void*)HID_STATUS, 0, 0x20);
 	sync_after_write((void*)HID_STATUS, 0x20);
@@ -211,14 +316,25 @@ s32 HIDOpen( u32 LoaderRequest )
 			u32 EndpointDescLengthO = *(vu8*)(HIDHeap+Offset);
 
 			u32 bEndpointAddress = *(vu8*)(HIDHeap+Offset+2);
+			bEndpointAddressOut = 0;
 
 			if( (bEndpointAddress & 0xF0) != 0x80 )
 			{
 				bEndpointAddressOut = bEndpointAddress;
 				Offset += (EndpointDescLengthO+3)&(~3);
+				bEndpointAddress = *(vu8*)(HIDHeap+Offset+2);
+				wMaxPacketSize   = *(vu16*)(HIDHeap+Offset+4);
 			}
-			bEndpointAddress = *(vu8*)(HIDHeap+Offset+2);
-			wMaxPacketSize   = *(vu16*)(HIDHeap+Offset+4);
+			else
+			{
+				wMaxPacketSize   = *(vu16*)(HIDHeap+Offset+4);
+				u32 nextOff = Offset + ((EndpointDescLengthO+3)&(~3));
+				if (nextOff + 4 <= 0x60) {
+					u8 ep2 = *(vu8*)(HIDHeap + nextOff + 2);
+					if (ep2 != 0 && (ep2 & 0x80) == 0)
+						bEndpointAddressOut = ep2;
+				}
+			}
 
 			dbgprintf("HID:bEndpointAddress:%02X\r\n", bEndpointAddress );
 			dbgprintf("HID:wMaxPacketSize  :%u\r\n", wMaxPacketSize );
@@ -276,6 +392,30 @@ s32 HIDOpen( u32 LoaderRequest )
 				}
 				else if( DeviceVID == 0x057e && DevicePID == 0x0337 )
 					HIDGCInit();
+				else if( DeviceVID == VID_NINTENDO && (DevicePID == PID_SWITCH_PRO || DevicePID == PID_SWITCH2_PRO) )
+				{
+					MemPacketSize = 64;
+					wMaxPacketSize = 64;
+					if(Packet != NULL) free(Packet);
+					Packet = (u8*)malloca(64, 32);
+					memset32(Packet, 0, 64);
+					sync_after_write(Packet, 64);
+					HIDSetupVirtualCtrl(DeviceVID, DevicePID, 1);
+					if (DevicePID == PID_SWITCH_PRO) {
+						HIDSwitchProInit();
+						HIDRead = HIDSwitchProRead;
+						HIDRumble = HIDSwitchProRumble;
+						RumbleEnabled = 1;
+					} else {
+						HIDRead = HIDSwitch2ProRead;
+						HIDRumble = NULL;
+						RumbleEnabled = 0;
+					}
+					HIDControllerConnected = 1;
+					if(HIDKeyboardConnected)
+						break;
+					continue;
+				}
 
 			//Load controller config
 				char *Data = NULL;
@@ -609,6 +749,11 @@ s32 HIDOpen( u32 LoaderRequest )
 	{
 		dbgprintf("HID:No controller connected!\r\n");
 		ControllerID = 0;
+		if (VenXboxID != 0) {
+			/* Keep Xbox One / Series controller active on /dev/usb/ven */
+			write32(HID_STATUS, 1);
+			sync_after_write((void*)HID_STATUS, 0x20);
+		}
 	}
 	else //(re)start reading
 	{
@@ -657,8 +802,14 @@ static u32 HIDAlarm()
 			keyboardread = 1;
 		else if(msg == hidchangemsg)
 			hidchange = 1;
-		else
+		else if(msg == hidattachmsg)
 			hidattach = 1;
+		else if(msg == venreadmsg)
+			venread = 1;
+		else if(msg == venchangemsg)
+			venchange = 1;
+		else if(msg == venattachmsg)
+			venattach = 1;
 	}
 	return 0;
 }
@@ -1033,6 +1184,389 @@ u32 ConfigGetDecValue( char *Data, const char *EntryName, u32 Entry )
 	return ret;
 }
 
+static void HIDSwitchProInit(void)
+{
+	static const u8 cmd_handshake[2] = { 0x80, 0x02 };
+	static const u8 cmd_notimeout[2] = { 0x80, 0x04 };
+	static const u8 cmd_fullmode[12] = {
+		0x01, 0x00, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40, 0x03, 0x30
+	};
+	static const u8 cmd_led1[12] = {
+		0x01, 0x01, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40, 0x30, 0x01
+	};
+	u8 ep_out = bEndpointAddressOut ? (u8)bEndpointAddressOut : 0x01;
+	u8 ep_in  = bEndpointAddressController ? (u8)bEndpointAddressController : 0x81;
+
+	memset32(SwOutBuf, 0, 64);
+	memcpy(SwOutBuf, cmd_handshake, 2);
+	sync_after_write(SwOutBuf, 32);
+	HIDInterruptMessage(0, SwOutBuf, 2, ep_out, 0, NULL);
+	HIDInterruptMessage(0, Packet, 64, ep_in, 0, NULL);
+	mdelay(20);
+
+	memset32(SwOutBuf, 0, 64);
+	memcpy(SwOutBuf, cmd_notimeout, 2);
+	sync_after_write(SwOutBuf, 32);
+	HIDInterruptMessage(0, SwOutBuf, 2, ep_out, 0, NULL);
+	HIDInterruptMessage(0, Packet, 64, ep_in, 0, NULL);
+	mdelay(20);
+
+	memset32(SwOutBuf, 0, 64);
+	memcpy(SwOutBuf, cmd_fullmode, 12);
+	sync_after_write(SwOutBuf, 32);
+	HIDInterruptMessage(0, SwOutBuf, 12, ep_out, 0, NULL);
+	HIDInterruptMessage(0, Packet, 64, ep_in, 0, NULL);
+	mdelay(20);
+
+	memset32(SwOutBuf, 0, 64);
+	memcpy(SwOutBuf, cmd_led1, 12);
+	sync_after_write(SwOutBuf, 32);
+	HIDInterruptMessage(0, SwOutBuf, 12, ep_out, 0, NULL);
+	HIDInterruptMessage(0, Packet, 64, ep_in, 0, NULL);
+	mdelay(10);
+}
+
+static void HIDSwitchProRumble(u32 Enable)
+{
+	u8 ep_out = bEndpointAddressOut ? (u8)bEndpointAddressOut : 0x01;
+	memset32(SwOutBuf, 0, 64);
+	SwOutBuf[0] = 0x10;
+	SwOutBuf[1] = (SwRumbleCnt++) & 0x0F;
+	if (Enable == 1) {
+		SwOutBuf[2] = 0x28; SwOutBuf[3] = 0x88; SwOutBuf[4] = 0x60; SwOutBuf[5] = 0x61;
+		SwOutBuf[6] = 0x28; SwOutBuf[7] = 0x88; SwOutBuf[8] = 0x60; SwOutBuf[9] = 0x61;
+	} else {
+		SwOutBuf[2] = 0x00; SwOutBuf[3] = 0x01; SwOutBuf[4] = 0x40; SwOutBuf[5] = 0x40;
+		SwOutBuf[6] = 0x00; SwOutBuf[7] = 0x01; SwOutBuf[8] = 0x40; SwOutBuf[9] = 0x40;
+	}
+	sync_after_write(SwOutBuf, 32);
+	HIDInterruptMessage(0, SwOutBuf, 10, ep_out, 0, NULL);
+}
+
+static void HIDSwitchProRead(void)
+{
+	sync_before_read(Packet, 64);
+	if (Packet[0] == 0x30 || Packet[0] == 0x21 || Packet[0] == 0x31) {
+		u8 b0 = 0, b1 = 0;
+		u8 br = Packet[3], bs = Packet[4], bl = Packet[5];
+		if (br & 0x08) b0 |= 0x01; /* A */
+		if (br & 0x04) b0 |= 0x02; /* B */
+		if (br & 0x02) b0 |= 0x04; /* X */
+		if (br & 0x01) b0 |= 0x08; /* Y */
+		if (br & 0x40) b0 |= 0x10; /* R -> Z */
+		if (bl & 0x80) b0 |= 0x20; /* ZL -> L */
+		if (br & 0x80) b0 |= 0x40; /* ZR -> R */
+		if (bs & 0x02) b0 |= 0x80; /* Plus -> Start */
+
+		if (bl & 0x02) b1 |= 0x01; /* Up */
+		if (bl & 0x01) b1 |= 0x02; /* Down */
+		if (bl & 0x08) b1 |= 0x04; /* Left */
+		if (bl & 0x04) b1 |= 0x08; /* Right */
+		if (bs & 0x11) b1 |= 0x10; /* Home or Minus -> Power */
+
+		u32 lx = Packet[6] | ((Packet[7] & 0x0F) << 8);
+		u32 ly = (Packet[7] >> 4) | (Packet[8] << 4);
+		u32 rx = Packet[9] | ((Packet[10] & 0x0F) << 8);
+		u32 ry = (Packet[10] >> 4) | (Packet[11] << 4);
+
+		u8 *hp = (u8*)HID_Packet;
+		hp[0] = b0;
+		hp[1] = b1;
+		hp[2] = (u8)(lx >> 4);
+		hp[3] = (u8)(255 - (ly >> 4));
+		hp[4] = (u8)(rx >> 4);
+		hp[5] = (u8)(255 - (ry >> 4));
+		hp[6] = (b0 & 0x20) ? 0xFF : 0x00;
+		hp[7] = (b0 & 0x40) ? 0xFF : 0x00;
+		sync_after_write(HID_Packet, 32);
+	}
+	HIDInterruptMessage(0, Packet, 64, bEndpointAddressController, hidqueue, hidreadcontrollermsg);
+}
+
+static void HIDSwitch2ProRead(void)
+{
+	sync_before_read(Packet, 64);
+	u8 b0 = 0, b1 = 0;
+	u32 lx = 2048, ly = 2048, rx = 2048, ry = 2048;
+	int valid = 0;
+
+	if (Packet[0] == 0x09) {
+		/* Switch 2 Pro native report (SDL_GAMEPAD_SWITCH2_REPORT_PRO) */
+		u8 d3 = Packet[3], d4 = Packet[4], d5 = Packet[5];
+		if (d3 & 0x02) b0 |= 0x01; /* A */
+		if (d3 & 0x01) b0 |= 0x02; /* B */
+		if (d3 & 0x08) b0 |= 0x04; /* X */
+		if (d3 & 0x04) b0 |= 0x08; /* Y */
+		if (d3 & 0x10) b0 |= 0x10; /* R -> Z */
+		if (d4 & 0x20) b0 |= 0x20; /* ZL -> L */
+		if (d3 & 0x20) b0 |= 0x40; /* ZR -> R */
+		if (d3 & 0x40) b0 |= 0x80; /* Plus -> Start */
+
+		if (d4 & 0x08) b1 |= 0x01; /* Up */
+		if (d4 & 0x01) b1 |= 0x02; /* Down */
+		if (d4 & 0x04) b1 |= 0x04; /* Left */
+		if (d4 & 0x02) b1 |= 0x08; /* Right */
+		if ((d5 & 0x01) || (d4 & 0x40)) b1 |= 0x10; /* Home or Minus -> Power */
+
+		lx = Packet[6] | ((Packet[7] & 0x0F) << 8);
+		ly = (Packet[7] >> 4) | (Packet[8] << 4);
+		rx = Packet[9] | ((Packet[10] & 0x0F) << 8);
+		ry = (Packet[10] >> 4) | (Packet[11] << 4);
+		valid = 1;
+	} else if (Packet[0] == 0x05) {
+		/* Switch 2 Unified report (SDL_GAMEPAD_SWITCH2_REPORT_UNIFIED) */
+		u8 d5 = Packet[5], d6 = Packet[6], d7 = Packet[7];
+		if (d5 & 0x08) b0 |= 0x01; /* A */
+		if (d5 & 0x04) b0 |= 0x02; /* B */
+		if (d5 & 0x02) b0 |= 0x04; /* X */
+		if (d5 & 0x01) b0 |= 0x08; /* Y */
+		if (d5 & 0x40) b0 |= 0x10; /* R -> Z */
+		if (d7 & 0x80) b0 |= 0x20; /* ZL -> L */
+		if (d5 & 0x80) b0 |= 0x40; /* ZR -> R */
+		if (d6 & 0x02) b0 |= 0x80; /* Plus -> Start */
+
+		if (d7 & 0x02) b1 |= 0x01; /* Up */
+		if (d7 & 0x01) b1 |= 0x02; /* Down */
+		if (d7 & 0x08) b1 |= 0x04; /* Left */
+		if (d7 & 0x04) b1 |= 0x08; /* Right */
+		if (d6 & 0x11) b1 |= 0x10; /* Home or Minus -> Power */
+
+		lx = Packet[11] | ((Packet[12] & 0x0F) << 8);
+		ly = (Packet[12] >> 4) | (Packet[13] << 4);
+		rx = Packet[14] | ((Packet[15] & 0x0F) << 8);
+		ry = (Packet[15] >> 4) | (Packet[16] << 4);
+		valid = 1;
+	}
+
+	if (valid) {
+		u8 *hp = (u8*)HID_Packet;
+		hp[0] = b0;
+		hp[1] = b1;
+		hp[2] = (u8)(lx >> 4);
+		hp[3] = (u8)(255 - (ly >> 4));
+		hp[4] = (u8)(rx >> 4);
+		hp[5] = (u8)(255 - (ry >> 4));
+		hp[6] = (b0 & 0x20) ? 0xFF : 0x00;
+		hp[7] = (b0 & 0x40) ? 0xFF : 0x00;
+		sync_after_write(HID_Packet, 32);
+	}
+	HIDInterruptMessage(0, Packet, 64, bEndpointAddressController, hidqueue, hidreadcontrollermsg);
+}
+
+static void VenXboxOnePowerOn(u32 dev_id, u8 ep_out)
+{
+	static const u8 gip_on[5] = { 0x05, 0x20, 0x00, 0x01, 0x00 };
+	memset32(SwOutBuf, 0, 32);
+	memcpy(SwOutBuf, gip_on, 5);
+	VenInterruptMessage(dev_id, SwOutBuf, 5, ep_out, 0, NULL);
+}
+
+static void VenXboxOneRumble(u32 Enable)
+{
+	if (VenXboxID == 0 || VenXboxEpOut == 0) return;
+	memset32(SwOutBuf, 0, 32);
+	SwOutBuf[0] = 0x09;
+	SwOutBuf[1] = 0x00;
+	SwOutBuf[2] = (VenXboxSeq++) | 1;
+	SwOutBuf[3] = 0x09;
+	SwOutBuf[4] = 0x00;
+	SwOutBuf[5] = 0x0F;
+	SwOutBuf[6] = 0x00;
+	SwOutBuf[7] = 0x00;
+	SwOutBuf[8] = (Enable == 1) ? 0x50 : 0x00;
+	SwOutBuf[9] = (Enable == 1) ? 0x50 : 0x00;
+	SwOutBuf[10] = 0xFF;
+	SwOutBuf[11] = 0x00;
+	SwOutBuf[12] = 0xEB;
+	VenInterruptMessage(VenXboxID, SwOutBuf, 13, VenXboxEpOut, 0, NULL);
+}
+
+static void VenXboxOneRead(void)
+{
+	if (VenXboxID == 0) return;
+	sync_before_read(VenPacket, 64);
+	if (VenPacket[0] == 0x02 && VenXboxEpOut != 0) {
+		/* GIP Announce: re-send Power On */
+		VenXboxOnePowerOn(VenXboxID, VenXboxEpOut);
+	} else if (VenPacket[0] == 0x20 && ControllerID == 0) {
+		u8 b0 = 0, b1 = 0;
+		u8 d4 = VenPacket[4], d5 = VenPacket[5];
+		if (d4 & 0x10) b0 |= 0x01; /* A */
+		if (d4 & 0x20) b0 |= 0x02; /* B */
+		if (d4 & 0x40) b0 |= 0x04; /* X */
+		if (d4 & 0x80) b0 |= 0x08; /* Y */
+		if (d5 & 0x20) b0 |= 0x10; /* RB -> Z */
+		if (d4 & 0x04) b0 |= 0x80; /* Menu -> Start */
+
+		if (d5 & 0x01) b1 |= 0x01; /* Up */
+		if (d5 & 0x02) b1 |= 0x02; /* Down */
+		if (d5 & 0x04) b1 |= 0x04; /* Left */
+		if (d5 & 0x08) b1 |= 0x08; /* Right */
+		if (d4 & 0x08) b1 |= 0x10; /* View -> Power */
+
+		u16 lt = (u16)(VenPacket[6] | (VenPacket[7] << 8));
+		u16 rt = (u16)(VenPacket[8] | (VenPacket[9] << 8));
+		if (lt > 1023) lt = 1023;
+		if (rt > 1023) rt = 1023;
+		if (lt > 820) b0 |= 0x20; /* L click */
+		if (rt > 820) b0 |= 0x40; /* R click */
+
+		s16 lx = (s16)(VenPacket[10] | (VenPacket[11] << 8));
+		s16 ly = (s16)(VenPacket[12] | (VenPacket[13] << 8));
+		s16 rx = (s16)(VenPacket[14] | (VenPacket[15] << 8));
+		s16 ry = (s16)(VenPacket[16] | (VenPacket[17] << 8));
+
+		u8 *hp = (u8*)HID_Packet;
+		hp[0] = b0;
+		hp[1] = b1;
+		hp[2] = (u8)(((s32)lx + 32768) >> 8);
+		hp[3] = (u8)((32767 - (s32)ly) >> 8);
+		hp[4] = (u8)(((s32)rx + 32768) >> 8);
+		hp[5] = (u8)((32767 - (s32)ry) >> 8);
+		hp[6] = (u8)(lt >> 2);
+		hp[7] = (u8)(rt >> 2);
+		sync_after_write(HID_Packet, 32);
+	}
+	VenInterruptMessage(VenXboxID, VenPacket, VenXboxMaxPkt, VenXboxEpIn, hidqueue, venreadmsg);
+}
+
+static void VenOpen(void)
+{
+	if (VenHandle < 0) return;
+	s32 *io_buffer = (s32*)malloca(0x20, 32);
+	u8 *vheap = (u8*)malloca(0x60, 32);
+	if (!io_buffer || !vheap) {
+		if (io_buffer) free(io_buffer);
+		if (vheap) free(vheap);
+		return;
+	}
+
+	u32 xbox_still = 0;
+	u32 sw2_still = 0;
+	u32 i;
+	for (i = 0; i < 32; ++i) {
+		if (VenDevices[i].vid == 0) continue;
+		u32 dev_id = VenDevices[i].device_id;
+		u16 vid = VenDevices[i].vid;
+		u16 pid = VenDevices[i].pid;
+
+		if (dev_id == VenXboxID) { xbox_still = 1; continue; }
+		if (dev_id == VenSw2InitID) { sw2_still = 1; continue; }
+
+		/* Only inspect Nintendo Switch 2 Pro (Interface 1 bulk) or Microsoft/GIP controllers!
+		 * Never touch USB Mass Storage (class 0x08) drives. */
+		if (vid != VID_NINTENDO && vid != VID_MICROSOFT) continue;
+
+		memset32(io_buffer, 0, 0x20);
+		io_buffer[0] = dev_id;
+		io_buffer[2] = 1;
+		IOS_Ioctl(VenHandle, ResumeDevice, io_buffer, 0x20, NULL, 0);
+
+		memset32(vheap, 0, 0x60);
+		memset32(io_buffer, 0, 0x20);
+		io_buffer[0] = dev_id;
+		io_buffer[2] = 0;
+		IOS_Ioctl(VenHandle, GetDeviceParameters, io_buffer, 0x20, vheap, 0x60);
+
+		u32 off = 36;
+		u32 dev_len = *(vu8*)(vheap + off); off += (dev_len + 3) & (~3);
+		u32 cfg_len = *(vu8*)(vheap + off); off += (cfg_len + 3) & (~3);
+		u32 ifc_len = *(vu8*)(vheap + off);
+		u8  bClass    = *(vu8*)(vheap + off + 5);
+		u8  bSubClass = *(vu8*)(vheap + off + 6);
+		u8  bProto    = *(vu8*)(vheap + off + 7);
+		u8  bNumEp    = *(vu8*)(vheap + off + 4);
+		if (bClass == 0x08) continue; /* NEVER touch USB Mass Storage! */
+
+		off += (ifc_len + 3) & (~3);
+		u8 ep_in = 0, ep_out = 0;
+		u16 ep_in_sz = 64;
+		u32 e;
+		for (e = 0; e < bNumEp && off + 7 <= 0x60; ++e) {
+			u8 elen = *(vu8*)(vheap + off);
+			u8 eaddr = *(vu8*)(vheap + off + 2);
+			u16 emax = *(vu16*)(vheap + off + 4);
+			if (eaddr & 0x80) {
+				if (!ep_in) { ep_in = eaddr; ep_in_sz = emax ? emax : 64; }
+			} else {
+				if (!ep_out) { ep_out = eaddr; }
+			}
+			if (elen == 0) break;
+			off += (elen + 3) & (~3);
+		}
+
+		/* 1) Switch 2 Pro Interface 1 Bulk Init */
+		if (vid == VID_NINTENDO && pid == PID_SWITCH2_PRO && ep_out != 0) {
+			static const u8 sw2_fmt[12] = {
+				0x03, 0x91, 0x00, 0x0a, 0x00, 0x04, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00
+			};
+			static const u8 sw2_start[16] = {
+				0x03, 0x91, 0x00, 0x0d, 0x00, 0x08, 0x00, 0x00,
+				0x01, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+			};
+			static const u8 sw2_led1[16] = {
+				0x09, 0x91, 0x00, 0x07, 0x00, 0x08, 0x00, 0x00,
+				0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+			};
+			memset32(SwOutBuf, 0, 64); memcpy(SwOutBuf, sw2_fmt, 12);
+			sync_after_write(SwOutBuf, 32);
+			USB_WriteBlkMsg(dev_id, ep_out, 12, SwOutBuf);
+			if (ep_in) USB_ReadBlkMsg(dev_id, ep_in, 64, VenPacket);
+			mdelay(20);
+			memset32(SwOutBuf, 0, 64); memcpy(SwOutBuf, sw2_start, 16);
+			sync_after_write(SwOutBuf, 32);
+			USB_WriteBlkMsg(dev_id, ep_out, 16, SwOutBuf);
+			if (ep_in) USB_ReadBlkMsg(dev_id, ep_in, 64, VenPacket);
+			mdelay(20);
+			memset32(SwOutBuf, 0, 64); memcpy(SwOutBuf, sw2_led1, 16);
+			sync_after_write(SwOutBuf, 32);
+			USB_WriteBlkMsg(dev_id, ep_out, 16, SwOutBuf);
+			if (ep_in) USB_ReadBlkMsg(dev_id, ep_in, 64, VenPacket);
+			mdelay(10);
+			VenSw2InitID = dev_id;
+			sw2_still = 1;
+		}
+		/* 2) Xbox One / Series X|S GIP Controller */
+		else if (bClass == 0xFF && bSubClass == 0x47 && bProto == 0xD0 && ep_in != 0 && ep_out != 0 && !xbox_still) {
+			VenXboxID = dev_id;
+			VenXboxEpIn = ep_in;
+			VenXboxEpOut = ep_out;
+			VenXboxMaxPkt = (ep_in_sz > 64) ? 64 : ep_in_sz;
+			xbox_still = 1;
+
+			VenXboxOnePowerOn(VenXboxID, VenXboxEpOut);
+			mdelay(20);
+
+			if (ControllerID == 0) {
+				HIDSetupVirtualCtrl(vid, pid, 0);
+				HIDRumble = VenXboxOneRumble;
+				RumbleEnabled = 1;
+				memset32((void*)HID_STATUS, 0, 0x20);
+				write32(HID_STATUS, 1);
+				sync_after_write((void*)HID_STATUS, 0x20);
+			}
+			memset32(VenPacket, 0, 64);
+			sync_after_write(VenPacket, 64);
+			VenInterruptMessage(VenXboxID, VenPacket, VenXboxMaxPkt, VenXboxEpIn, hidqueue, venreadmsg);
+		}
+	}
+
+	if (!sw2_still) VenSw2InitID = 0;
+	if (!xbox_still) {
+		VenXboxID = 0;
+		VenXboxEpIn = 0;
+		VenXboxEpOut = 0;
+		venread = 0;
+		if (ControllerID == 0) {
+			memset32((void*)HID_STATUS, 0, 0x20);
+			sync_after_write((void*)HID_STATUS, 0x20);
+		}
+	}
+
+	free(io_buffer);
+	free(vheap);
+}
+
 static void KeyboardRead()
 {
 	memcpy(kb_input, kbbuf, 8);
@@ -1079,15 +1613,37 @@ void HIDUpdateRegisters(u32 LoaderRequest)
 				keyboardread = 0;
 				KeyboardRead();
 			}
-			if(RumbleEnabled)
-			{
-				//sync_before_read((void*)MotorCommand,0x20);
-				HIDRumbleCurrent = read32(MotorCommand);
-				if( HIDRumbleLast != HIDRumbleCurrent )
-				{
-					if(HIDRumble) HIDRumble( HIDRumbleCurrent );
-					HIDRumbleLast = HIDRumbleCurrent;
+		}
+		if (VenHandle >= 0) {
+			if (venchange == 1) {
+				venattached = 0;
+				if (venwaittimer < 120)
+					venwaittimer++;
+				else {
+					venchange = 0;
+					venwaittimer = 0;
+					IOS_IoctlAsync(VenHandle, AttachFinish, NULL, 0, NULL, 0, hidqueue, venattachmsg);
 				}
+			}
+			if (venattach == 1) {
+				venattach = 0;
+				venattached = 1;
+				VenOpen();
+				memset32(VenDevices, 0, sizeof(usb_device_entry)*32);
+				IOS_IoctlAsync(VenHandle, GetDeviceChange, NULL, 0, VenDevices, 0x180, hidqueue, venchangemsg);
+			}
+			if (venattached && venread == 1) {
+				venread = 0;
+				VenXboxOneRead();
+			}
+		}
+		if ((hidattached || venattached) && RumbleEnabled)
+		{
+			HIDRumbleCurrent = read32(MotorCommand);
+			if( HIDRumbleLast != HIDRumbleCurrent )
+			{
+				if(HIDRumble) HIDRumble( HIDRumbleCurrent );
+				HIDRumbleLast = HIDRumbleCurrent;
 			}
 		}
                  // crashes wiivc with hid controllers connected

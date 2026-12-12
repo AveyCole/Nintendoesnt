@@ -70,5 +70,3 @@ $(TARGET): kernel.ld $(OBJECTS)
 
 clean:
 	-$(RM) -f $(ZIPFILE) *.elf *.o *.bin *.d *.map lwbt/*.d lwbt/*.o option/*.d option/*.o
-
-CFLAGS += -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=return-mismatch  # GCC14+ compat (Nintendoesnt)

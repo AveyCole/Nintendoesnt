@@ -3,6 +3,7 @@
 #include "covers.h"
 #include "online.h"
 #include "sound.h"
+#include "usbpad.h"
 
 #include <gccore.h>
 #include <wiiuse/wpad.h>
@@ -375,6 +376,7 @@ bool nincfg_launch_nintendont(const NIN_CFG *launch_cfg_in, const GameEntry *gam
 
     // Cleanly shut down CoverFlow worker threads, audio, storage, controllers, and video
     sound_shutdown();
+    usbpad_shutdown();
     cheats_shutdown();
     online_shutdown();
     covers_shutdown();

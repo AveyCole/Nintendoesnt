@@ -7,6 +7,7 @@
 #include "cheats.h"
 #include "online.h"
 #include "sound.h"
+#include "usbpad.h"
 
 #include <gccore.h>
 #include <wiiuse/wpad.h>
@@ -38,6 +39,7 @@ typedef enum {
     SCR_DISC_PICK,
     SCR_ONLINE,
     SCR_CHEATS,
+    SCR_USBMAP,
     SCR_TEXT_EDIT
 } AppScreen;
 
@@ -80,8 +82,9 @@ static f32  s_cur_x = 320.0f;
 static f32  s_cur_y = 240.0f;
 static bool s_ir_seen = false;
 
-/* Edge-trigger + smooth hold-repeat for GameCube analog stick & D-Pad menu nav */
+/* Edge-trigger + smooth hold-repeat for GameCube/USB analog stick & D-Pad menu nav */
 static int s_rep_up = 0, s_rep_down = 0, s_rep_left = 0, s_rep_right = 0;
+static u32 s_usb_prev = 0;
 
 static bool dir_pulse(bool raw_down, bool raw_held, int *rep) {
     if (raw_down) {
@@ -103,6 +106,12 @@ static void read_inputs(InputState *in, bool ir_enabled) {
     WPAD_ScanPads();
     PAD_ScanPads();
 
+    UsbPadState up;
+    usbpad_poll(&up);
+    u32 uh = up.connected ? up.held : 0;
+    u32 ud = uh & ~s_usb_prev;
+    s_usb_prev = uh;
+
     u32 wd = WPAD_ButtonsDown(0);
     u32 wh = WPAD_ButtonsHeld(0);
     u16 gd = PAD_ButtonsDown(0);
@@ -110,29 +119,29 @@ static void read_inputs(InputState *in, bool ir_enabled) {
     s8  gx = PAD_StickX(0);
     s8  gy = PAD_StickY(0);
 
-    bool raw_ld = (wd & (WPAD_BUTTON_LEFT  | WPAD_CLASSIC_BUTTON_LEFT))  || (gd & PAD_BUTTON_LEFT);
-    bool raw_rd = (wd & (WPAD_BUTTON_RIGHT | WPAD_CLASSIC_BUTTON_RIGHT)) || (gd & PAD_BUTTON_RIGHT);
-    bool raw_ud = (wd & (WPAD_BUTTON_UP    | WPAD_CLASSIC_BUTTON_UP))    || (gd & PAD_BUTTON_UP);
-    bool raw_dd = (wd & (WPAD_BUTTON_DOWN  | WPAD_CLASSIC_BUTTON_DOWN))  || (gd & PAD_BUTTON_DOWN);
+    bool raw_ld = (wd & (WPAD_BUTTON_LEFT  | WPAD_CLASSIC_BUTTON_LEFT))  || (gd & PAD_BUTTON_LEFT)  || (ud & USBPAD_LEFT);
+    bool raw_rd = (wd & (WPAD_BUTTON_RIGHT | WPAD_CLASSIC_BUTTON_RIGHT)) || (gd & PAD_BUTTON_RIGHT) || (ud & USBPAD_RIGHT);
+    bool raw_ud = (wd & (WPAD_BUTTON_UP    | WPAD_CLASSIC_BUTTON_UP))    || (gd & PAD_BUTTON_UP)    || (ud & USBPAD_UP);
+    bool raw_dd = (wd & (WPAD_BUTTON_DOWN  | WPAD_CLASSIC_BUTTON_DOWN))  || (gd & PAD_BUTTON_DOWN)  || (ud & USBPAD_DOWN);
 
-    in->left_held  = (wh & (WPAD_BUTTON_LEFT  | WPAD_CLASSIC_BUTTON_LEFT))  || (gh & PAD_BUTTON_LEFT)  || (gx < -45);
-    in->right_held = (wh & (WPAD_BUTTON_RIGHT | WPAD_CLASSIC_BUTTON_RIGHT)) || (gh & PAD_BUTTON_RIGHT) || (gx > 45);
-    in->up_held    = (wh & (WPAD_BUTTON_UP    | WPAD_CLASSIC_BUTTON_UP))    || (gh & PAD_BUTTON_UP)    || (gy > 45);
-    in->down_held  = (wh & (WPAD_BUTTON_DOWN  | WPAD_CLASSIC_BUTTON_DOWN))  || (gh & PAD_BUTTON_DOWN)  || (gy < -45);
+    in->left_held  = (wh & (WPAD_BUTTON_LEFT  | WPAD_CLASSIC_BUTTON_LEFT))  || (gh & PAD_BUTTON_LEFT)  || (gx < -45) || (uh & USBPAD_LEFT)  || (up.connected && up.lx < -45);
+    in->right_held = (wh & (WPAD_BUTTON_RIGHT | WPAD_CLASSIC_BUTTON_RIGHT)) || (gh & PAD_BUTTON_RIGHT) || (gx > 45)  || (uh & USBPAD_RIGHT) || (up.connected && up.lx > 45);
+    in->up_held    = (wh & (WPAD_BUTTON_UP    | WPAD_CLASSIC_BUTTON_UP))    || (gh & PAD_BUTTON_UP)    || (gy > 45)  || (uh & USBPAD_UP)    || (up.connected && up.ly > 45);
+    in->down_held  = (wh & (WPAD_BUTTON_DOWN  | WPAD_CLASSIC_BUTTON_DOWN))  || (gh & PAD_BUTTON_DOWN)  || (gy < -45) || (uh & USBPAD_DOWN)  || (up.connected && up.ly < -45);
 
     in->left_down  = dir_pulse(raw_ld, in->left_held,  &s_rep_left);
     in->right_down = dir_pulse(raw_rd, in->right_held, &s_rep_right);
     in->up_down    = dir_pulse(raw_ud, in->up_held,    &s_rep_up);
     in->down_down  = dir_pulse(raw_dd, in->down_held,  &s_rep_down);
 
-    in->a      = (wd & (WPAD_BUTTON_A     | WPAD_CLASSIC_BUTTON_A))     || (gd & PAD_BUTTON_A);
-    in->a_held = (wh & (WPAD_BUTTON_A     | WPAD_CLASSIC_BUTTON_A))     || (gh & PAD_BUTTON_A);
-    in->b      = (wd & (WPAD_BUTTON_B     | WPAD_CLASSIC_BUTTON_B))     || (gd & PAD_BUTTON_B);
-    in->plus   = (wd & (WPAD_BUTTON_PLUS  | WPAD_CLASSIC_BUTTON_PLUS))  || (gd & PAD_TRIGGER_R);
-    in->minus  = (wd & (WPAD_BUTTON_MINUS | WPAD_CLASSIC_BUTTON_MINUS)) || (gd & PAD_TRIGGER_L);
-    in->one    = (wd & (WPAD_BUTTON_1     | WPAD_CLASSIC_BUTTON_X))     || (gd & PAD_BUTTON_X);
-    in->two    = (wd & (WPAD_BUTTON_2     | WPAD_CLASSIC_BUTTON_Y))     || (gd & PAD_BUTTON_Y);
-    in->home   = (wd & (WPAD_BUTTON_HOME  | WPAD_CLASSIC_BUTTON_HOME))  || (gd & PAD_BUTTON_START);
+    in->a      = (wd & (WPAD_BUTTON_A     | WPAD_CLASSIC_BUTTON_A))     || (gd & PAD_BUTTON_A)     || (ud & USBPAD_A);
+    in->a_held = (wh & (WPAD_BUTTON_A     | WPAD_CLASSIC_BUTTON_A))     || (gh & PAD_BUTTON_A)     || (uh & USBPAD_A);
+    in->b      = (wd & (WPAD_BUTTON_B     | WPAD_CLASSIC_BUTTON_B))     || (gd & PAD_BUTTON_B)     || (ud & USBPAD_B);
+    in->plus   = (wd & (WPAD_BUTTON_PLUS  | WPAD_CLASSIC_BUTTON_PLUS))  || (gd & PAD_TRIGGER_R)    || (ud & USBPAD_R);
+    in->minus  = (wd & (WPAD_BUTTON_MINUS | WPAD_CLASSIC_BUTTON_MINUS)) || (gd & PAD_TRIGGER_L)    || (ud & USBPAD_L);
+    in->one    = (wd & (WPAD_BUTTON_1     | WPAD_CLASSIC_BUTTON_X))     || (gd & PAD_BUTTON_X)     || (ud & USBPAD_X);
+    in->two    = (wd & (WPAD_BUTTON_2     | WPAD_CLASSIC_BUTTON_Y))     || (gd & PAD_BUTTON_Y)     || (ud & USBPAD_Y);
+    in->home   = (wd & (WPAD_BUTTON_HOME  | WPAD_CLASSIC_BUTTON_HOME))  || (gd & PAD_BUTTON_START) || (ud & USBPAD_START);
 
     if (ir_enabled) {
         ir_t ir;
@@ -397,6 +406,16 @@ static const char *exit_target_label(int t) {
     }
 }
 
+static const char *pad_order_label(u32 mp) {
+    switch (mp) {
+        case 0:  return "USB / BT AS P1";
+        case 1:  return "GC P1, USB P2";
+        case 2:  return "GC P1-2, USB P3";
+        case 3:  return "GC P1-3, USB P4";
+        default: return "AUTO (GC FIRST)";
+    }
+}
+
 static const char *net_prof_label(int p, bool allow_global) {
     if (allow_global && p < 0) return "GLOBAL";
     switch (p) {
@@ -486,6 +505,7 @@ void ui_run(void) {
     prefs_load(&prefs);
     sound_init(prefs.sfx_enabled, prefs.ambient_bgm);
     online_init();
+    usbpad_init();
 
     NIN_CFG ncfg;
     bool loaded_cfg = nincfg_load(&ncfg, false);
@@ -545,6 +565,23 @@ void ui_run(void) {
     bool cheat_on_btns    = false;
     int  cheat_btn_idx    = 0;
     bool cheat_dl_was_run = false;
+
+    /* On-Device USB Controller Mapper state */
+    int          umap_mode     = 0; /* 0=idle/monitor, 1=baseline calib, 2=capturing step */
+    int          umap_step     = 0;
+    int          umap_calib_fr = 0;
+    int          umap_btn_idx  = 0;
+    bool         umap_wait_rel = false;
+    bool         umap_has_map  = false;
+    u8           umap_base[64];
+    u8           umap_min[64];
+    u8           umap_max[64];
+    u8           umap_last_off = 0;
+    UsbMapConfig umap_cfg;
+    memset(umap_base, 0, sizeof(umap_base));
+    memset(umap_min,  0, sizeof(umap_min));
+    memset(umap_max,  0, sizeof(umap_max));
+    memset(&umap_cfg, 0, sizeof(umap_cfg));
 
     /* 3D Case Inspect state */
     f32 insp_rot_y      = 0.0f;
@@ -777,6 +814,12 @@ void ui_run(void) {
             char cnt_s[28];
             snprintf(cnt_s, sizeof(cnt_s), "%02d / %02d", (s_view_cnt > 0) ? (sel_vidx + 1) : 0, s_view_cnt);
             gfx_text_shadow(tx + 142, ty + 6, 1.0f, IPL_MUTED, cnt_s);
+            const char *upn = usbpad_name();
+            if (upn) {
+                char ubadge[32];
+                snprintf(ubadge, sizeof(ubadge), "USB:%s", upn);
+                gfx_text_shadow(tx + 218, ty + 6, 0.9f, IPL_CYAN, ubadge);
+            }
 
             /* Subtle top-right Filter & View chips */
             bool hov_filt = in.ir_valid && pt_in(in.ir_x, in.ir_y, chip_filt_x, ty, 92, 22);
@@ -1156,16 +1199,16 @@ void ui_run(void) {
         /* 5. GAMECUBE IPL GLOBAL OPTIONS                                 */
         /* ============================================================== */
         if (screen == SCR_SETTINGS) {
-            const int NUM_ROWS = 15;
+            const int NUM_ROWS = 17;
             if (in.up_down)   { set_row = (set_row + NUM_ROWS - 1) % NUM_ROWS; sound_play(SFX_SLIDE); }
             if (in.down_down) { set_row = (set_row + 1) % NUM_ROWS; sound_play(SFX_SLIDE); }
 
             f32 px = 48, py = 18, pw = 544, ph = 444;
-            f32 ry0 = py + 38;
+            f32 ry0 = py + 36;
             bool ir_click = false;
             if (in.ir_valid) {
                 for (int r = 0; r < NUM_ROWS; r++) {
-                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)r * 24.8f, pw - 28, 23)) {
+                    if (pt_in(in.ir_x, in.ir_y, px + 14, ry0 + (f32)r * 21.8f, pw - 28, 20.0f)) {
                         set_row = r;
                         if (in.a) ir_click = true;
                     }
@@ -1209,6 +1252,9 @@ void ui_run(void) {
                         prefs_save(&prefs);
                         break;
                     case 13:
+                        ncfg.MaxPads = (ncfg.MaxPads + (dir < 0 ? 4 : 1)) % 5;
+                        break;
+                    case 14:
                         if (in.a || ir_click) {
                             covers_start_download_all(lib);
                             nincfg_save(&ncfg, lib->active_dev == DEV_USB);
@@ -1216,10 +1262,21 @@ void ui_run(void) {
                             continue;
                         }
                         break;
-                    case 14:
+                    case 15:
                         if (in.a || ir_click) {
                             profiles_backup_all_saves(lib->active_dev == DEV_USB, toast_msg, sizeof(toast_msg));
                             toast_frames = 150;
+                        }
+                        break;
+                    case 16:
+                        if (in.a || ir_click) {
+                            umap_mode = 0;
+                            umap_step = 0;
+                            umap_btn_idx = 0;
+                            umap_wait_rel = false;
+                            umap_has_map = false;
+                            screen = SCR_USBMAP;
+                            continue;
                         }
                         break;
                 }
@@ -1247,7 +1304,7 @@ void ui_run(void) {
             snprintf(ipl_row, sizeof(ipl_row), "GAMECUBE BIOS INTRO (%s)",
                      lib->has_ipl_bios ? "ipl.bin OK" : "No ipl.bin");
 
-            const char *labels[15] = {
+            const char *labels[17] = {
                 "DISPLAY LAYOUT VIEW",
                 "LIBRARY FILTER",
                 "GAME STORAGE DEVICE",
@@ -1261,18 +1318,20 @@ void ui_run(void) {
                 "OCARINA / GECKO CHEATS (GLOBAL)",
                 "BBA EMULATION (LAN / ONLINE)",
                 "IN-GAME EXIT RETURN TARGET",
+                "CONTROLLER ORDER (USB / GC)",
                 "DOWNLOAD MISSING COVERS (GAMETDB)",
-                "BACKUP ALL SAVES -> SD:/saves_backup"
+                "BACKUP ALL SAVES -> SD:/saves_backup",
+                "USB CONTROLLER MAPPER (REMAP / TEST)"
             };
 
             for (int r = 0; r < NUM_ROWS; r++) {
-                f32 ry = ry0 + (f32)r * 24.8f;
+                f32 ry = ry0 + (f32)r * 21.8f;
                 bool sel = (r == set_row);
-                bool is_btn = (r >= 13);
-                gfx_ipl_button(px + 14, ry, pw - 28, 22.5f, 8.0f, sel, sel, sel && is_btn);
-                gfx_text_shadow(px + 24, ry + 7, 0.94f, sel ? IPL_WHITE : IPL_SILVER, labels[r]);
+                bool is_btn = (r >= 14);
+                gfx_ipl_button(px + 14, ry, pw - 28, 19.8f, 7.0f, sel, sel, sel && is_btn);
+                gfx_text_shadow(px + 24, ry + 5, 0.90f, sel ? IPL_WHITE : IPL_SILVER, labels[r]);
 
-                if (r < 13) {
+                if (r < 14) {
                     const char *val = "OFF";
                     bool is_on = false;
                     if (r == 0)       { val = (vmode == VIEW_IPL_RING) ? "IPL ORBIT RING" : "IPL COVER FLOW"; is_on = true; }
@@ -1288,10 +1347,17 @@ void ui_run(void) {
                     else if (r == 10) { is_on = (ncfg.Config & NIN_CFG_CHEATS) != 0;     val = is_on ? "ON" : "OFF"; }
                     else if (r == 11) { is_on = (ncfg.Config & NIN_CFG_BBA_EMU) != 0;    val = is_on ? "ON" : "OFF"; }
                     else if (r == 12) { is_on = (prefs.exit_target != EXIT_HBC); val = exit_target_label(prefs.exit_target); }
+                    else if (r == 13) { is_on = (ncfg.MaxPads < 4); val = pad_order_label(ncfg.MaxPads); }
 
-                    f32 vw = gfx_text_width(0.94f, val);
-                    gfx_text_shadow(px + pw - vw - 24, ry + 7, 0.94f,
+                    f32 vw = gfx_text_width(0.90f, val);
+                    gfx_text_shadow(px + pw - vw - 24, ry + 5, 0.90f,
                                     is_on ? IPL_GREEN : IPL_MUTED, val);
+                } else if (r == 16) {
+                    const char *un = usbpad_name();
+                    const char *val = un ? un : "OPEN [A] >";
+                    f32 vw = gfx_text_width(0.90f, val);
+                    gfx_text_shadow(px + pw - vw - 24, ry + 5, 0.90f,
+                                    un ? IPL_CYAN : IPL_MUTED, val);
                 }
             }
 
@@ -1748,6 +1814,326 @@ void ui_run(void) {
         }
 
         /* ============================================================== */
+        /* 7B. ON-DEVICE USB CONTROLLER MAPPER & LIVE PACKET MONITOR      */
+        /* ============================================================== */
+        if (screen == SCR_USBMAP) {
+            static const char *STEP_NAMES[18] = {
+                "PRESS  [A]  BUTTON",
+                "PRESS  [B]  BUTTON",
+                "PRESS  [X]  BUTTON",
+                "PRESS  [Y]  BUTTON",
+                "PRESS  [Z]  (RB / R1)",
+                "PRESS  [L]  TRIGGER CLICK",
+                "PRESS  [R]  TRIGGER CLICK",
+                "PRESS  [START]  (+ / OPTIONS)",
+                "PRESS  D-PAD  UP",
+                "PRESS  D-PAD  DOWN",
+                "PRESS  D-PAD  LEFT",
+                "PRESS  D-PAD  RIGHT",
+                "PUSH   LEFT STICK  RIGHT",
+                "PUSH   LEFT STICK  DOWN",
+                "PUSH   C-STICK     RIGHT",
+                "PUSH   C-STICK     DOWN",
+                "HOLD   L ANALOG TRIGGER (OPT)",
+                "HOLD   R ANALOG TRIGGER (OPT)"
+            };
+
+            UsbRawInfo ur;
+            usbpad_get_raw(&ur);
+
+            u32 wd_raw = WPAD_ButtonsDown(0);
+            u16 gd_raw = PAD_ButtonsDown(0);
+            bool host_b   = (wd_raw & (WPAD_BUTTON_B | WPAD_CLASSIC_BUTTON_B)) || (gd_raw & PAD_BUTTON_B);
+            bool host_skp = (wd_raw & (WPAD_BUTTON_1 | WPAD_CLASSIC_BUTTON_X)) || (gd_raw & PAD_BUTTON_X);
+
+            f32 px = 44, py = 20, pw = 552, ph = 440;
+            f32 btn_y = py + ph - 58;
+            f32 btn_w = (pw - 48.0f) / 3.0f;
+
+            if (umap_mode == 0) {
+                if (in.left_down)  { umap_btn_idx = (umap_btn_idx + 2) % 3; sound_play(SFX_SLIDE); }
+                if (in.right_down) { umap_btn_idx = (umap_btn_idx + 1) % 3; sound_play(SFX_SLIDE); }
+
+                int act = -1;
+                if (in.a) act = umap_btn_idx;
+                if (in.ir_valid) {
+                    for (int b = 0; b < 3; b++) {
+                        f32 bx = px + 16.0f + (f32)b * (btn_w + 8.0f);
+                        if (pt_in(in.ir_x, in.ir_y, bx, btn_y, btn_w, 28)) {
+                            umap_btn_idx = b;
+                            if (in.a) act = b;
+                        }
+                    }
+                }
+                if (in.b) {
+                    sound_play(SFX_BACK);
+                    screen = SCR_SETTINGS;
+                    continue;
+                }
+
+                if (act == 0) {
+                    if (!ur.connected) {
+                        snprintf(toast_msg, sizeof(toast_msg), "Plug in a USB controller first!");
+                        toast_frames = 120;
+                    } else if (ur.is_ven) {
+                        snprintf(toast_msg, sizeof(toast_msg), "Xbox One uses built-in native GIP driver!");
+                        toast_frames = 140;
+                    } else {
+                        memset(&umap_cfg, 0, sizeof(umap_cfg));
+                        umap_cfg.vid = ur.vid;
+                        umap_cfg.pid = ur.pid;
+                        snprintf(umap_cfg.name, sizeof(umap_cfg.name), "%s", ur.name);
+                        memcpy(umap_base, ur.raw, 64);
+                        memcpy(umap_min,  ur.raw, 64);
+                        memcpy(umap_max,  ur.raw, 64);
+                        umap_calib_fr = 0;
+                        umap_step     = 0;
+                        umap_wait_rel = false;
+                        umap_mode     = 1;
+                        sound_play(SFX_SELECT);
+                    }
+                } else if (act == 1) {
+                    if (!umap_has_map || umap_cfg.vid == 0) {
+                        snprintf(toast_msg, sizeof(toast_msg), "Run START REMAP first!");
+                        toast_frames = 120;
+                    } else {
+                        char saved_p[96] = "";
+                        if (usbpad_save_ini(&umap_cfg, lib->sd_mounted, lib->usb_mounted, saved_p, sizeof(saved_p))) {
+                            snprintf(toast_msg, sizeof(toast_msg), "Saved %s", saved_p);
+                            sound_play(SFX_SELECT);
+                        } else {
+                            snprintf(toast_msg, sizeof(toast_msg), "Failed to write /controllers/*.ini");
+                        }
+                        toast_frames = 160;
+                    }
+                } else if (act == 2) {
+                    if (ur.connected && usbpad_delete_ini(ur.vid, ur.pid, lib->sd_mounted, lib->usb_mounted)) {
+                        snprintf(toast_msg, sizeof(toast_msg), "Deleted custom .ini (using built-in)");
+                        sound_play(SFX_BACK);
+                    } else {
+                        snprintf(toast_msg, sizeof(toast_msg), "No custom .ini found for this device");
+                    }
+                    toast_frames = 140;
+                }
+            } else if (umap_mode == 1) {
+                if (!ur.connected || host_b) {
+                    umap_mode = 0;
+                    sound_play(SFX_BACK);
+                } else {
+                    int n = (ur.pkt_len > 32) ? 32 : ur.pkt_len;
+                    for (int i = 0; i < n; i++) {
+                        if (ur.raw[i] < umap_min[i]) umap_min[i] = ur.raw[i];
+                        if (ur.raw[i] > umap_max[i]) umap_max[i] = ur.raw[i];
+                    }
+                    umap_calib_fr++;
+                    if (umap_calib_fr >= 32) {
+                        memcpy(umap_base, ur.raw, 64);
+                        umap_mode = 2;
+                        umap_step = 0;
+                        umap_wait_rel = false;
+                        sound_play(SFX_SELECT);
+                    }
+                }
+            } else if (umap_mode == 2) {
+                if (!ur.connected || host_b) {
+                    umap_mode = 0;
+                    sound_play(SFX_BACK);
+                } else if (host_skp) {
+                    umap_step++;
+                    umap_wait_rel = false;
+                    sound_play(SFX_SLIDE);
+                } else {
+                    int n = (ur.pkt_len > 24) ? 24 : ur.pkt_len;
+                    int start_b = (n >= 12 && umap_base[0] != 0) ? 1 : 0;
+
+                    if (umap_wait_rel) {
+                        int d = (int)ur.raw[umap_last_off] - (int)umap_base[umap_last_off];
+                        if (d < 0) d = -d;
+                        if (d <= 6) {
+                            umap_wait_rel = false;
+                            umap_step++;
+                        }
+                    } else if (umap_step < 12) {
+                        int best_off = -1;
+                        u8  best_val = 0;
+                        bool best_hat = false;
+                        u8   best_sh  = 0;
+
+                        for (int i = start_b; i < n; i++) {
+                            int jitter = (int)umap_max[i] - (int)umap_min[i];
+                            if (jitter > 4) continue;
+                            if (ur.raw[i] == umap_base[i]) continue;
+                            u8 diff = (u8)(ur.raw[i] ^ umap_base[i]);
+                            int diff_mag = (int)ur.raw[i] - (int)umap_base[i];
+                            if (diff_mag < 0) diff_mag = -diff_mag;
+
+                            if (umap_step >= 8 && umap_step <= 11) {
+                                u8 lo_b = umap_base[i] & 0x0F, lo_c = ur.raw[i] & 0x0F;
+                                u8 hi_b = (umap_base[i] >> 4) & 0x0F, hi_c = (ur.raw[i] >> 4) & 0x0F;
+                                if (lo_b != lo_c && lo_b >= 8 && lo_c <= 7) {
+                                    best_off = i; best_val = lo_c; best_hat = true; best_sh = 0; break;
+                                }
+                                if (hi_b != hi_c && hi_b >= 8 && hi_c <= 7) {
+                                    best_off = i; best_val = (u8)(hi_c << 4); best_hat = true; best_sh = 4; break;
+                                }
+                            }
+
+                            u8 added = (u8)(ur.raw[i] & ~umap_base[i]);
+                            if (added != 0 && (added & (added - 1)) == 0) {
+                                best_off = i; best_val = added; best_hat = false; break;
+                            }
+                            if (diff != 0 && (diff & (diff - 1)) == 0 && diff_mag <= 128) {
+                                best_off = i; best_val = diff; best_hat = false; break;
+                            }
+                        }
+
+                        if (best_off >= 0) {
+                            UsbBtnMap bm = { true, (u8)best_off, best_val };
+                            switch (umap_step) {
+                                case 0:  umap_cfg.a = bm; break;
+                                case 1:  umap_cfg.b = bm; break;
+                                case 2:  umap_cfg.x = bm; break;
+                                case 3:  umap_cfg.y = bm; break;
+                                case 4:  umap_cfg.z = bm; break;
+                                case 5:  umap_cfg.l = bm; break;
+                                case 6:  umap_cfg.r = bm; break;
+                                case 7:  umap_cfg.s = bm; break;
+                                case 8:  umap_cfg.up    = bm; if (best_hat) { umap_cfg.dpad_hat = true; umap_cfg.dpad_shift = best_sh; } break;
+                                case 9:  umap_cfg.down  = bm; if (best_hat) { umap_cfg.dpad_hat = true; umap_cfg.dpad_shift = best_sh; } break;
+                                case 10: umap_cfg.left  = bm; if (best_hat) { umap_cfg.dpad_hat = true; umap_cfg.dpad_shift = best_sh; } break;
+                                case 11: umap_cfg.right = bm; if (best_hat) { umap_cfg.dpad_hat = true; umap_cfg.dpad_shift = best_sh; } break;
+                            }
+                            umap_last_off = (u8)best_off;
+                            umap_wait_rel = true;
+                            sound_play(SFX_SELECT);
+                        }
+                    } else {
+                        int best_off = -1, best_mag = 47;
+                        for (int i = start_b; i < n; i++) {
+                            int d = (int)ur.raw[i] - (int)umap_base[i];
+                            if (d < 0) d = -d;
+                            if (d > best_mag) { best_mag = d; best_off = i; }
+                        }
+                        if (best_off >= 0) {
+                            switch (umap_step) {
+                                case 12: umap_cfg.has_stick_x  = true; umap_cfg.stick_x  = (u8)best_off; break;
+                                case 13: umap_cfg.has_stick_y  = true; umap_cfg.stick_y  = (u8)best_off; break;
+                                case 14: umap_cfg.has_cstick_x = true; umap_cfg.cstick_x = (u8)best_off; break;
+                                case 15: umap_cfg.has_cstick_y = true; umap_cfg.cstick_y = (u8)best_off; break;
+                                case 16: umap_cfg.has_l_analog = true; umap_cfg.l_analog = (u8)best_off; break;
+                                case 17: umap_cfg.has_r_analog = true; umap_cfg.r_analog = (u8)best_off; break;
+                            }
+                            umap_last_off = (u8)best_off;
+                            umap_wait_rel = true;
+                            sound_play(SFX_SELECT);
+                        }
+                    }
+                }
+
+                if (umap_step >= 18) {
+                    umap_mode = 0;
+                    umap_has_map = true;
+                    umap_btn_idx = 1;
+                    char saved_p[96] = "";
+                    if (usbpad_save_ini(&umap_cfg, lib->sd_mounted, lib->usb_mounted, saved_p, sizeof(saved_p))) {
+                        snprintf(toast_msg, sizeof(toast_msg), "Mapped & saved %s!", saved_p);
+                    } else {
+                        snprintf(toast_msg, sizeof(toast_msg), "Mapping ready! Press SAVE .INI");
+                    }
+                    toast_frames = 180;
+                    sound_play(SFX_SELECT);
+                }
+            }
+
+            gfx_begin_frame();
+            gfx_ipl_backdrop(frame);
+            if (vmode == VIEW_IPL_RING) draw_ipl_orbit_ring(lib, cur_scroll, frame, cube_ry, cube_rx);
+            else draw_ipl_coverflow(lib, cur_scroll, frame, cube_ry, cube_rx);
+            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(4, 3, 14, 170));
+
+            gfx_ipl_panel(px, py, pw, ph, 14.0f);
+            gfx_wii_rounded_rect(px + 2, py + 2, pw - 4, 34, 12.0f, IPL_INDIGO_HI, IPL_INDIGO_LO);
+            gfx_text_shadow(px + 16, py + 13, 1.15f, IPL_WHITE, "USB CONTROLLER MAPPER");
+            char st_r[32];
+            snprintf(st_r, sizeof(st_r), ur.connected ? "VID:%04X PID:%04X" : "NO USB PAD", ur.vid, ur.pid);
+            gfx_text_shadow(px + pw - gfx_text_width(0.95f, st_r) - 16, py + 14, 0.95f,
+                            ur.connected ? IPL_CYAN : IPL_MUTED, st_r);
+
+            gfx_wii_rounded_rect(px + 16, py + 42, pw - 32, 42, 8.0f, RGBA(18, 16, 52, 235), RGBA(12, 10, 38, 235));
+            if (ur.connected) {
+                bool has_ini = usbpad_has_ini(ur.vid, ur.pid, false) || usbpad_has_ini(ur.vid, ur.pid, true);
+                char dline1[96], dline2[96];
+                snprintf(dline1, sizeof(dline1), "DEVICE: %s   |   PACKETS: %u   |   LEN: %uB",
+                         ur.name, (unsigned)ur.pkt_count, (unsigned)ur.pkt_len);
+                snprintf(dline2, sizeof(dline2), "CONFIG: %s   (/controllers/%04X_%04X.ini)",
+                         has_ini ? "CUSTOM .INI ACTIVE" : "BUILT-IN / DEFAULT", ur.vid, ur.pid);
+                gfx_text_shadow(px + 26, py + 50, 0.90f, IPL_WHITE, dline1);
+                gfx_text_shadow(px + 26, py + 66, 0.86f, has_ini ? IPL_GREEN : IPL_SILVER, dline2);
+            } else {
+                gfx_text_center(320, py + 58, 0.96f, IPL_MUTED, "Plug any USB controller into a Wii USB port...");
+            }
+
+            gfx_wii_rounded_rect(px + 16, py + 92, pw - 32, 64, 8.0f, RGBA(14, 12, 40, 240), RGBA(9, 8, 28, 240));
+            gfx_text_shadow(px + 26, py + 100, 0.86f, IPL_LAVENDER, "LIVE RAW USB REPORT (BYTES 00-15):");
+            if (ur.connected && ur.pkt_count > 0) {
+                for (int i = 0; i < 16; i++) {
+                    f32 hx = px + 26.0f + (f32)(i % 8) * 62.0f;
+                    f32 hy = py + 118.0f + (f32)(i / 8) * 18.0f;
+                    char hb[12];
+                    snprintf(hb, sizeof(hb), "%02X:%02X", i, ur.raw[i]);
+                    bool chg = (umap_mode > 0 && ur.raw[i] != umap_base[i]);
+                    gfx_text_shadow(hx, hy, 0.88f, chg ? IPL_CYAN : IPL_SILVER, hb);
+                }
+            } else {
+                gfx_text_center(320, py + 128, 0.88f, IPL_MUTED, "(waiting for USB input packets...)");
+            }
+
+            f32 wy = py + 166;
+            gfx_wii_rounded_rect(px + 16, wy, pw - 32, 198, 10.0f, RGBA(22, 18, 62, 235), RGBA(12, 10, 38, 235));
+            if (umap_mode == 1) {
+                gfx_text_center(320, wy + 72, 1.25f, IPL_CYAN, "CALIBRATING IDLE BASELINE...");
+                gfx_text_center(320, wy + 104, 0.96f, IPL_SILVER, "Keep hands OFF all buttons & sticks!");
+            } else if (umap_mode == 2) {
+                char sp[48];
+                snprintf(sp, sizeof(sp), "STEP %d OF 18", umap_step + 1);
+                gfx_text_center(320, wy + 34, 1.0f, IPL_LAVENDER, sp);
+                gfx_text_center(320, wy + 74, 1.35f, umap_wait_rel ? IPL_GREEN : IPL_WHITE,
+                                umap_wait_rel ? "CAPTURED! RELEASE INPUT..." : STEP_NAMES[umap_step]);
+                gfx_text_center(320, wy + 118, 0.90f, IPL_MUTED,
+                                "Press input on your USB controller");
+                gfx_text_center(320, wy + 148, 0.88f, IPL_SILVER,
+                                "[Wiimote 1 / GC X] Skip Step     [Wiimote B / GC B] Cancel");
+            } else {
+                gfx_text_center(320, wy + 24, 1.05f, IPL_WHITE, "HOW ON-DEVICE REMAPPING WORKS");
+                gfx_text_shadow(px + 34, wy + 54, 0.88f, IPL_SILVER, "1. Plug in any USB HID controller (PS5, PS4, 8BitDo, Switch, etc.)");
+                gfx_text_shadow(px + 34, wy + 74, 0.88f, IPL_SILVER, "2. Select START REMAP below (use Wiimote or GC pad to control wizard)");
+                gfx_text_shadow(px + 34, wy + 94, 0.88f, IPL_SILVER, "3. Press each GameCube button & stick when prompted");
+                gfx_text_shadow(px + 34, wy + 114, 0.88f, IPL_SILVER, "4. Saves /controllers/<VID>_<PID>.ini automatically for in-game use!");
+                gfx_text_shadow(px + 34, wy + 144, 0.86f, IPL_CYAN,   "Tip: Unplug GC Port 1 to use your USB controller as Player 1.");
+                gfx_text_shadow(px + 34, wy + 164, 0.86f, IPL_MUTED,  "Exit Combo: R + Z + B + D-Down always returns cleanly.");
+            }
+
+            const char *ubl[3] = { "START REMAP", "SAVE .INI", "DELETE .INI" };
+            for (int b = 0; b < 3; b++) {
+                f32 bx = px + 16.0f + (f32)b * (btn_w + 8.0f);
+                bool sel = (umap_mode == 0 && umap_btn_idx == b);
+                bool hov = (umap_mode == 0 && in.ir_valid && pt_in(in.ir_x, in.ir_y, bx, btn_y, btn_w, 28));
+                gfx_ipl_button(bx, btn_y, btn_w, 28, 9.0f, sel || hov, sel || hov, sel || (b == 0 && umap_mode == 0));
+                gfx_text_center(bx + btn_w * 0.5f, btn_y + 10, 0.92f, (sel || hov) ? IPL_WHITE : IPL_SILVER, ubl[b]);
+            }
+
+            if (toast_frames > 0) {
+                gfx_text_center(320, py + ph - 24, 0.90f, IPL_GREEN, toast_msg);
+            } else {
+                gfx_text_center(320, py + ph - 20, 0.88f, IPL_MUTED,
+                                "[L/R] Select Button   [A] Activate   [B] Back to Options");
+            }
+            if (in.ir_valid) gfx_draw_pointer(in.ir_x, in.ir_y, in.a_held);
+            gfx_end_frame();
+            continue;
+        }
+
+        /* ============================================================== */
         /* 8. GAMECUBE IPL ON-SCREEN KEYBOARD MODAL                       */
         /* ============================================================== */
         if (screen == SCR_TEXT_EDIT) {
@@ -1843,6 +2229,7 @@ void ui_run(void) {
     }
 
     sound_shutdown();
+    usbpad_shutdown();
     cheats_shutdown();
     online_shutdown();
     covers_shutdown();

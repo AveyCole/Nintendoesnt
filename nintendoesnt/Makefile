@@ -30,6 +30,12 @@ build/stb_image_impl.o: source/stb_image_impl.c | build
 build/%.o: source/%.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
 
+build/core_loader.dol: ../kernel/kernel.bin ../loader/loader.dol patch_kernel.py | build
+	python patch_kernel.py --kernel-bin ../kernel/kernel.bin --loader ../loader/loader.dol --out $@
+
+build/embedded_core.o: source/embedded_core.S build/core_loader.dol | build
+	$(CC) -mrvl -mcpu=750 -meabi -c $< -o $@
+
 build/%.o: source/%.S | build
 	$(CC) -mrvl -mcpu=750 -meabi -c $< -o $@
 

@@ -10,8 +10,17 @@
 
 ---
 
-## What's New in Nintendoesn't v4.1
+## What's New in Nintendoesn't v4.2
 
+- **Native USB Controller Support (Menu + In-Game, Built with Legacy `devkitARM r53-1`)**:
+  - **PS5 DualSense & DualSense Edge** (`054C:0CE6` / `0DF2`) — Built directly into the kernel and menu UI (no external `.ini` required).
+  - **Nintendo Switch Pro** (`057E:2009`) — Native USB handshake, 12-bit packed stick decoding, Player 1 LED, and rumble.
+  - **Nintendo Switch 2 Pro** (`057E:2069`) — Split-interface `/dev/usb/ven` bulk init + HID report parser.
+  - **Xbox One / Series X\|S** (`045E:*`) — Native `/dev/usb/ven` Microsoft GIP driver with 10-bit analog triggers + digital click, 16-bit sticks, and rumble.
+- **On-Device USB Controller Mapper & Live Packet Monitor (`[B]` Options → `USB CONTROLLER MAPPER`)**:
+  - Live `VID:PID` & 16-byte raw hex packet readout + 18-step guided remap wizard that writes standard `/controllers/<VID>_<PID>.ini` directly on your Wii (with `Power=0,00` so the standard **`R + Z + B + D-Down`** exit combo always works cleanly).
+- **Configurable Controller Order (`[B]` Options → `CONTROLLER ORDER (USB / GC)`)**:
+  - Set **`USB / BT AS P1`** to use your USB controller as **Player 1** even when physical GameCube controllers are plugged in (`GC P1, USB P2` / `GC P1-2, USB P3` / `AUTO (GC FIRST)` also supported).
 - **Built-In Gecko / Ocarina Cheat Manager (`[1]` Game Profile → `MANAGE / DOWNLOAD CHEATS`)**:
   - **1-Click Wi-Fi Cheat Downloader** — Fetches standard Gecko `.txt` cheat lists directly on the Wii (`https://codes.rc24.xyz/txt.php?txt=<ID6>`) and saves them to `/txtcodes/<ID6>.txt`.
   - **Interactive Cheat Toggle List** — Enable or disable individual codes with full **D-Pad, GameCube Analog Stick, and Wiimote IR** navigation (including selectable bottom action buttons: `DOWNLOAD WI-FI`, `APPLY & SAVE .GCT`, `DISABLE ALL`).
